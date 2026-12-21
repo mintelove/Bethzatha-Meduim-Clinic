@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" fill="none">
+  <defs>
+    <linearGradient id="labBg" x1="0" y1="0" x2="1280" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#061224"/>
+      <stop offset="55%" stop-color="#0b223d"/>
+      <stop offset="100%" stop-color="#0d3549"/>
+    </linearGradient>
+    <linearGradient id="panelGlow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e3a5f"/>
+      <stop offset="100%" stop-color="#0f2540"/>
+    </linearGradient>
+    <linearGradient id="screenGlow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0.18"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#labBg)"/>
+  <circle cx="960" cy="180" r="260" fill="#14b8a6" opacity="0.12"/>
+  <circle cx="280" cy="520" r="220" fill="#0ea5e9" opacity="0.1"/>
+  <!-- Workbench -->
+  <rect x="70" y="540" width="1140" height="24" rx="8" fill="#1b3453" stroke="#38bdf8" stroke-opacity="0.25"/>
+  <rect x="110" y="564" width="1060" height="156" fill="#09172b"/>
+  <!-- Hematology Analyzer -->
+  <rect x="160" y="230" width="380" height="310" rx="22" fill="url(#panelGlow)" stroke="#5eead4" stroke-opacity="0.35" stroke-width="2"/>
+  <rect x="195" y="265" width="210" height="145" rx="12" fill="#071324" stroke="#22d3ee" stroke-opacity="0.5"/>
+  <rect x="208" y="278" width="184" height="118" rx="8" fill="url(#screenGlow)"/>
+  <polyline points="222,358 250,358 266,315 282,374 298,328 318,358 378,358" stroke="#5eead4" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="428" y="265" width="80" height="220" rx="10" fill="#0b1b30" stroke="#38bdf8" stroke-opacity="0.3"/>
+  <circle cx="468" cy="305" r="14" fill="#14b8a6"/>
+  <rect x="446" y="345" width="44" height="90" rx="6" fill="#132a47"/>
+  <!-- Sample rack -->
+  <rect x="195" y="452" width="210" height="58" rx="10" fill="#0a192e" stroke="#5eead4" stroke-opacity="0.25"/>
+  <rect x="218" y="428" width="16" height="46" rx="8" fill="#ef4444" opacity="0.85"/>
+  <rect x="252" y="428" width="16" height="46" rx="8" fill="#8b5cf6" opacity="0.85"/>
+  <rect x="286" y="428" width="16" height="46" rx="8" fill="#14b8a6" opacity="0.85"/>
+  <rect x="320" y="428" width="16" height="46" rx="8" fill="#38bdf8" opacity="0.85"/>
+  <rect x="354" y="428" width="16" height="46" rx="8" fill="#eab308" opacity="0.85"/>
+  <!-- Chemistry Analyzer -->
+  <rect x="610" y="195" width="500" height="345" rx="24" fill="url(#panelGlow)" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="2"/>
+  <ellipse cx="810" cy="370" rx="145" ry="95" fill="#09182d" stroke="#22d3ee" stroke-opacity="0.4" stroke-width="2"/>
+  <ellipse cx="810" cy="370" rx="108" ry="68" fill="#102948" stroke="#5eead4" stroke-opacity="0.3"/>
+  <circle cx="810" cy="370" r="24" fill="#14b8a6" opacity="0.7"/>
+  <!-- Monitor arm -->
+  <rect x="975" y="150" width="160" height="110" rx="12" fill="#071324" stroke="#5eead4" stroke-opacity="0.55" stroke-width="2"/>
+  <rect x="988" y="162" width="134" height="86" rx="6" fill="url(#screenGlow)"/>
+  <rect x="1002" y="182" width="52" height="10" rx="4" fill="#5eead4" opacity="0.75"/>
+  <rect x="1002" y="202" width="96" height="8" rx="4" fill="#38bdf8" opacity="0.55"/>
+  <rect x="1002" y="220" width="76" height="8" rx="4" fill="#22d3ee" opacity="0.45"/>
+</svg>

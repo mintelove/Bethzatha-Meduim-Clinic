@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" fill="none">
+  <defs>
+    <linearGradient id="usBg" x1="0" y1="0" x2="1280" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#050e1f"/>
+      <stop offset="60%" stop-color="#0a1d38"/>
+      <stop offset="100%" stop-color="#0e2c45"/>
+    </linearGradient>
+    <radialGradient id="usGlow" cx="45%" cy="40%" r="42%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#usBg)"/>
+  <rect width="1280" height="720" fill="url(#usGlow)"/>
+  <!-- Examination Bed -->
+  <rect x="640" y="425" width="520" height="58" rx="18" fill="#173254" stroke="#38bdf8" stroke-opacity="0.28"/>
+  <rect x="660" y="405" width="125" height="28" rx="14" fill="#1e4068"/>
+  <rect x="700" y="483" width="24" height="145" rx="6" fill="#0e2139"/>
+  <rect x="1075" y="483" width="24" height="145" rx="6" fill="#0e2139"/>
+  <!-- Ultrasound Console -->
+  <rect x="270" y="340" width="210" height="245" rx="22" fill="#132b4a" stroke="#5eead4" stroke-opacity="0.4" stroke-width="2"/>
+  <rect x="295" y="365" width="160" height="65" rx="10" fill="#0c1d33" stroke="#22d3ee" stroke-opacity="0.3"/>
+  <circle cx="330" cy="397" r="14" fill="#14b8a6" opacity="0.8"/>
+  <rect x="362" y="385" width="72" height="24" rx="6" fill="#1d3d63"/>
+  <!-- Probe holders -->
+  <rect x="490" y="355" width="26" height="85" rx="13" fill="#22d3ee" opacity="0.7"/>
+  <path d="M503 440 C503 520, 445 530, 455 470" stroke="#5eead4" stroke-width="4" stroke-linecap="round" opacity="0.65"/>
+  <!-- Monitor Arm & Screen -->
+  <rect x="360" y="290" width="28" height="55" rx="8" fill="#1e3c61"/>
+  <rect x="210" y="115" width="330" height="190" rx="16" fill="#081528" stroke="#5eead4" stroke-opacity="0.55" stroke-width="2.5"/>
+  <rect x="228" y="132" width="294" height="156" rx="10" fill="#0b2038"/>
+  <!-- Ultrasound Fan Cone -->
+  <path d="M375 152 L285 268 A135 135 0 0 0 465 268 Z" fill="#14b8a6" fill-opacity="0.22" stroke="#5eead4" stroke-opacity="0.5"/>
+  <ellipse cx="375" cy="222" rx="44" ry="28" fill="#22d3ee" fill-opacity="0.28" stroke="#99f6e4" stroke-opacity="0.55"/>
+  <!-- Wheels -->
+  <circle cx="310" cy="605" r="20" fill="#0b1a2e" stroke="#38bdf8" stroke-opacity="0.4"/>
+  <circle cx="440" cy="605" r="20" fill="#0b1a2e" stroke="#38bdf8" stroke-opacity="0.4"/>
+</svg>

@@ -1,0 +1,373 @@
+.payment-toast-container {
+  position: fixed;
+  top: 1.15rem;
+  right: 1.15rem;
+  z-index: 12000;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: min(430px, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.payment-toast-card {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+  border-radius: 18px;
+  padding: 0.95rem 1.05rem 1.05rem;
+  background: linear-gradient(
+    145deg,
+    rgba(6, 30, 38, 0.90) 0%,
+    rgba(8, 22, 40, 0.92) 60%,
+    rgba(6, 36, 34, 0.90) 100%
+  );
+  border: 1px solid rgba(16, 185, 129, 0.56);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(52, 211, 153, 0.16) inset,
+    0 0 28px rgba(16, 185, 129, 0.24);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  color: #f0fdf4;
+  animation: paymentToastSlideIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.payment-toast-card.is-closing {
+  animation: paymentToastSlideOut 0.24s ease-in forwards;
+}
+
+[data-theme='light'] .payment-toast-card {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(236, 253, 245, 0.93) 100%
+  );
+  border-color: rgba(16, 185, 129, 0.52);
+  color: #064e3b;
+  box-shadow:
+    0 18px 42px rgba(15, 23, 42, 0.16),
+    0 0 0 1px rgba(16, 185, 129, 0.18) inset,
+    0 0 24px rgba(16, 185, 129, 0.18);
+}
+
+.payment-toast-accent-glow {
+  position: absolute;
+  top: -40px;
+  left: -24px;
+  width: 150px;
+  height: 120px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.30) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.payment-toast-header {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.72rem;
+}
+
+.payment-toast-icon-wrap {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  box-shadow:
+    0 0 16px rgba(16, 185, 129, 0.38),
+    0 0 0 0 rgba(16, 185, 129, 0.45);
+  animation: paymentCheckPulse 1.8s ease-out infinite;
+}
+
+[data-theme='light'] .payment-toast-icon-wrap {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(5, 150, 105, 0.42);
+}
+
+.payment-toast-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.payment-toast-title {
+  display: block;
+  font-size: 0.80rem;
+  font-weight: 800;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: #34d399;
+  line-height: 1.25;
+}
+
+[data-theme='light'] .payment-toast-title {
+  color: #047857;
+}
+
+.payment-toast-summary {
+  margin: 0.28rem 0 0;
+  font-size: 0.79rem;
+  line-height: 1.38;
+  color: rgba(240, 253, 244, 0.9);
+}
+
+[data-theme='light'] .payment-toast-summary {
+  color: #1e293b;
+}
+
+.payment-toast-close {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(240, 253, 244, 0.78);
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.payment-toast-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+[data-theme='light'] .payment-toast-close {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.05);
+  color: #334155;
+}
+
+[data-theme='light'] .payment-toast-close:hover {
+  background: rgba(15, 23, 42, 0.1);
+  color: #0f172a;
+}
+
+.payment-toast-details {
+  position: relative;
+  margin-top: 0.72rem;
+  padding: 0.62rem 0.72rem;
+  border-radius: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 0.75rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(52, 211, 153, 0.18);
+}
+
+[data-theme='light'] .payment-toast-details {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(16, 185, 129, 0.22);
+}
+
+.payment-toast-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  min-width: 0;
+}
+
+.payment-toast-detail-full {
+  grid-column: 1 / -1;
+}
+
+.payment-toast-label {
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgba(167, 243, 208, 0.76);
+}
+
+[data-theme='light'] .payment-toast-label {
+  color: #475569;
+}
+
+.payment-toast-value {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.payment-toast-detail-full .payment-toast-value {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+[data-theme='light'] .payment-toast-value {
+  color: #0f172a;
+}
+
+.payment-toast-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+.payment-toast-amount {
+  color: #6ee7b7;
+  font-weight: 800;
+}
+
+[data-theme='light'] .payment-toast-amount {
+  color: #047857;
+}
+
+.payment-toast-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  align-self: flex-start;
+  padding: 0.14rem 0.56rem;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ecfdf5;
+  background: rgba(16, 185, 129, 0.28);
+  border: 1px solid rgba(52, 211, 153, 0.62);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.28);
+}
+
+[data-theme='light'] .payment-toast-status-pill {
+  color: #065f46;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(5, 150, 105, 0.48);
+}
+
+.payment-toast-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+}
+
+[data-theme='light'] .payment-toast-status-dot {
+  background: #059669;
+}
+
+.payment-toast-footer {
+  margin-top: 0.62rem;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.payment-toast-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.32rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.48);
+  background: rgba(16, 185, 129, 0.2);
+  color: #ecfdf5;
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.payment-toast-action-btn:hover {
+  background: rgba(16, 185, 129, 0.32);
+  transform: translateY(-1px);
+}
+
+[data-theme='light'] .payment-toast-action-btn {
+  background: rgba(16, 185, 129, 0.14);
+  color: #065f46;
+}
+
+.payment-toast-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #10b981 0%, #34d399 65%, #6ee7b7 100%);
+  animation: paymentToastProgress linear forwards;
+}
+
+@keyframes paymentToastSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(38px, -10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes paymentToastSlideOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(42px, 0, 0) scale(0.95);
+  }
+}
+
+@keyframes paymentCheckPulse {
+  0% {
+    box-shadow:
+      0 0 14px rgba(16, 185, 129, 0.38),
+      0 0 0 0 rgba(16, 185, 129, 0.45);
+  }
+  70% {
+    box-shadow:
+      0 0 22px rgba(16, 185, 129, 0.52),
+      0 0 0 9px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow:
+      0 0 14px rgba(16, 185, 129, 0.38),
+      0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes paymentToastProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (max-width: 640px) {
+  .payment-toast-container {
+    top: 0.75rem;
+    left: 0.75rem;
+    right: 0.75rem;
+    width: auto;
+  }
+
+  .payment-toast-card {
+    padding: 0.85rem 0.9rem 0.95rem;
+    border-radius: 15px;
+  }
+
+  .payment-toast-details {
+    gap: 0.38rem 0.6rem;
+    padding: 0.55rem 0.62rem;
+  }
+}

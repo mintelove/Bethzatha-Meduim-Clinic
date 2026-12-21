@@ -1,0 +1,217 @@
+import { z } from 'zod';
+
+const objectIdRegex = /^[a-f\d]{24}$/i;
+
+export const idParamSchema = z.object({
+  id: z.string().regex(objectIdRegex, 'Invalid ID format.'),
+});
+
+export const listLabRequestsQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  patientId: z.string().regex(objectIdRegex).optional(),
+  date: z.string().trim().optional(),
+  preset: z.string().trim().max(40).optional(),
+  datePreset: z.string().trim().max(40).optional(),
+  singleDate: z.string().trim().max(30).optional(),
+  startDate: z.string().trim().max(30).optional(),
+  endDate: z.string().trim().max(30).optional(),
+  dateRanges: z.any().optional(),
+  timezone: z.string().trim().max(80).optional(),
+  testTypeId: z.string().regex(objectIdRegex).optional(),
+  doctorId: z.string().regex(objectIdRegex).optional(),
+  departmentType: z.enum(['ALL', 'LABORATORY', 'RADIOLOGY']).optional().default('ALL'),
+  scope: z.enum(['ALL', 'ACTIVE', 'HISTORICAL']).optional().default('ALL'),
+  reportStatus: z.enum(['ALL', 'FINALIZED', 'AMENDED']).optional().default('ALL'),
+  workflowStatus: z
+    .enum([
+      'ALL',
+      'REQUESTED',
+      'PAYMENT_CONFIRMED',
+      'SAMPLE_COLLECTED',
+      'IN_TESTING',
+      'RESULTS_READY',
+      'CANCELLED',
+    ])
+    .optional()
+    .default('ALL'),
+  paymentStatus: z
+    .enum(['ALL', 'UNPAID', 'PARTIALLY_PAID', 'PAID', 'WAIVED'])
+    .optional()
+    .default('ALL'),
+  filterType: z.enum(['ALL', 'DRAFTS', 'RETURNED']).optional().default('ALL'),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export const listHistoricalReportsQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  patientId: z.string().regex(objectIdRegex).optional(),
+  date: z.string().trim().max(30).optional(),
+  preset: z.string().trim().max(40).optional(),
+  datePreset: z.string().trim().max(40).optional(),
+  singleDate: z.string().trim().max(30).optional(),
+  startDate: z.string().trim().max(30).optional(),
+  endDate: z.string().trim().max(30).optional(),
+  dateRanges: z.any().optional(),
+  timezone: z.string().trim().max(80).optional(),
+  testTypeId: z.string().regex(objectIdRegex).optional(),
+  departmentType: z.enum(['ALL', 'LABORATORY', 'RADIOLOGY']).optional().default('ALL'),
+  reportStatus: z.enum(['ALL', 'FINALIZED', 'AMENDED']).optional().default('ALL'),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export const searchHistoryPatientsQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(30).default(15),
+});
+
+export const collectSampleSchema = z.object({
+  sampleType: z.string().trim().min(2, 'Sample type is required.').max(60),
+  sampleNotes: z.string().trim().max(300).optional().default(''),
+});
+
+export const returnLabForPaymentSchema = z.object({
+  reason: z.string().trim().min(3, 'Reason is required.').max(240).optional().default('Unpaid laboratory/radiology investigation fee'),
+});
+
+export const saveLabResultSchema = z.object({
+  labRequestItemId: z.string().regex(objectIdRegex, 'Valid labRequestItemId is required.'),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+  isAutoSave: z.boolean().optional().default(false),
+  parameters: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1).max(60),
+        label: z.string().trim().min(1).max(120),
+        value: z.string().trim().max(200).optional().default(''),
+        unit: z.string().trim().max(40).optional().default(''),
+        referenceRange: z.string().trim().max(120).optional().default(''),
+        flag: z
+          .enum(['PENDING', 'NORMAL', 'LOW', 'HIGH', 'CRITICAL_HIGH', 'CRITICAL_LOW', 'CRITICAL', 'ABNORMAL'])
+          .optional(),
+        comment: z.string().trim().max(300).optional().default(''),
+      })
+    )
+    .optional()
+    .default([]),
+  interpretation: z.string().trim().max(1500).optional().default(''),
+  examinationType: z.string().trim().max(160).optional().default(''),
+  clinicalIndication: z.string().trim().max(500).optional().default(''),
+  radiologyFindings: z.string().trim().max(3000).optional().default(''),
+  impression: z.string().trim().max(1500).optional().default(''),
+  recommendations: z.string().trim().max(1500).optional().default(''),
+  attachments: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(120),
+        url: z.string().trim().min(1).max(500),
+        mimeType: z.string().trim().max(80).optional().default(''),
+      })
+    )
+    .optional(),
+});
+
+export const finalizeLabReportSchema = z.preprocess(
+  (v) => v ?? {},
+  z.object({
+    recipientMode: z.enum(['ALL', 'SELECTED']).optional().default('ALL'),
+    recipientDoctorIds: z.array(z.string().regex(objectIdRegex, 'Invalid OPD doctor ID.')).optional().default([]),
+  })
+);
+
+export const amendLabResultSchema = saveLabResultSchema.extend({
+  reason: z.string().trim().min(3, 'Amendment reason is required.').max(300),
+});
+
+export const createCategorySchema = z.object({
+  code: z.string().trim().min(2).max(20),
+  nameEn: z.string().trim().min(2).max(100),
+  nameAm: z.string().trim().max(100).optional().default(''),
+  departmentType: z.enum(['LABORATORY', 'RADIOLOGY']).default('LABORATORY'),
+  description: z.string().trim().max(400).optional().default(''),
+  sortOrder: z.coerce.number().int().min(0).max(9999).optional().default(100),
+  accentColor: z.string().trim().max(30).optional().default('teal'),
+  isActive: z.boolean().optional().default(true),
+});
+
+export const updateCategorySchema = createCategorySchema
+  .partial()
+  .refine((d) => Object.keys(d).length > 0, {
+    message: 'At least one category field must be provided for update.',
+  });
+
+const sexAgeRangeSchema = z.object({
+  sex: z.enum(['MALE', 'FEMALE', 'ANY']).optional().default('ANY'),
+  minAge: z.coerce.number().optional().nullable(),
+  maxAge: z.coerce.number().optional().nullable(),
+  minNormal: z.coerce.number().optional().nullable(),
+  maxNormal: z.coerce.number().optional().nullable(),
+  criticalMin: z.coerce.number().optional().nullable(),
+  criticalMax: z.coerce.number().optional().nullable(),
+  referenceRangeText: z.string().trim().max(120).optional().default(''),
+});
+
+const paramTemplateSchema = z.object({
+  key: z.string().trim().min(1).max(60),
+  labelEn: z.string().trim().min(1).max(120),
+  labelAm: z.string().trim().max(120).optional().default(''),
+  unit: z.string().trim().max(40).optional().default(''),
+  referenceRangeText: z.string().trim().max(120).optional().default(''),
+  minNormal: z.coerce.number().optional().nullable(),
+  maxNormal: z.coerce.number().optional().nullable(),
+  criticalMin: z.coerce.number().optional().nullable(),
+  criticalMax: z.coerce.number().optional().nullable(),
+  sexRanges: z.array(sexAgeRangeSchema).optional().default([]),
+  inputType: z.enum(['NUMBER', 'TEXT', 'SELECT']).optional().default('TEXT'),
+  options: z.array(z.string().trim()).optional().default([]),
+});
+
+const parseNullablePriceCreate = z.preprocess((val) => {
+  if (val === '' || val === null || val === undefined) return null;
+  return Number(val);
+}, z.number({ invalid_type_error: 'Price must be a valid number.' }).min(0).nullable());
+
+const parseNullablePriceUpdate = z.preprocess((val) => {
+  if (val === undefined) return undefined;
+  if (val === '' || val === null) return null;
+  return Number(val);
+}, z.number({ invalid_type_error: 'Price must be a valid number.' }).min(0).nullable().optional());
+
+const parseNullableObjectId = z.preprocess((val) => {
+  if (val === undefined) return undefined;
+  if (val === '' || val === null) return null;
+  return String(val).trim();
+}, z.string().regex(objectIdRegex, 'Valid parentPackageId is required.').nullable().optional());
+
+const testTypeFieldsBase = {
+  code: z.string().trim().min(2).max(30),
+  categoryId: z.string().regex(objectIdRegex, 'Valid categoryId is required.'),
+  nameEn: z.string().trim().min(2).max(140),
+  nameAm: z.string().trim().max(140).optional().default(''),
+  sampleType: z.enum(['BLOOD', 'URINE', 'STOOL', 'SPUTUM', 'SWAB', 'IMAGING', 'OTHER']).default('BLOOD'),
+  turnaroundMinutes: z.coerce.number().int().min(1).max(10080).optional().default(60),
+  description: z.string().trim().max(400).optional().default(''),
+  sortOrder: z.coerce.number().int().min(0).max(9999).optional().default(100),
+  isPackage: z.boolean().optional().default(false),
+  individuallySelectable: z.boolean().optional().default(true),
+  parentPackageId: parseNullableObjectId,
+  includedComponents: z.array(z.string().trim().min(1).max(160)).max(50).optional().default([]),
+  parameterTemplates: z.array(paramTemplateSchema).optional().default([]),
+  isActive: z.boolean().optional().default(true),
+};
+
+export const createTestTypeSchema = z.object({
+  ...testTypeFieldsBase,
+  price: parseNullablePriceCreate,
+});
+
+export const updateTestTypeSchema = z
+  .object({
+    ...testTypeFieldsBase,
+    price: parseNullablePriceUpdate,
+  })
+  .partial()
+  .refine((d) => Object.keys(d).length > 0, {
+    message: 'At least one field must be provided for update.',
+  });

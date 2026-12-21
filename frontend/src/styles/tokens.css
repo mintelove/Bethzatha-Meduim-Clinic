@@ -1,0 +1,236 @@
+/* Global Master Glassmorphism Design Tokens — Dark & Light Themes
+   Betezata Medium Clinic — Inspired by Hana Drug Shop */
+
+:root {
+  --font-sans: 'Plus Jakarta Sans', 'Inter', 'Segoe UI', 'Noto Sans Ethiopic', system-ui, -apple-system, sans-serif;
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 9999px;
+  --transition-fast: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-smooth: 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  --sidebar-width: 266px;
+  --sidebar-collapsed-width: 78px;
+  --sidebar-transition-duration: 380ms;
+  --sidebar-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --navbar-height: 58px;
+}
+
+/* Dark Theme: Deep Midnight Navy + Prominent Green, Orange, Red, Lemon Green, Cyan, Blue & Violet */
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-canvas: #030917;
+  --bg-gradient:
+    radial-gradient(circle at 10% 10%, rgba(0, 217, 255, 0.14) 0%, transparent 40%),
+    radial-gradient(circle at 88% 12%, rgba(34, 197, 94, 0.13) 0%, transparent 38%),
+    radial-gradient(circle at 80% 86%, rgba(249, 115, 22, 0.11) 0%, transparent 42%),
+    radial-gradient(circle at 18% 86%, rgba(139, 92, 246, 0.12) 0%, transparent 40%),
+    linear-gradient(155deg, #030917 0%, #07152e 52%, #0a1b39 100%);
+
+  --nav-navy-bg: rgba(7, 19, 44, 0.9);
+  --glass-bg: rgba(11, 24, 52, 0.68);
+  --glass-bg-elevated: rgba(13, 30, 64, 0.88);
+  --glass-bg-minimal: rgba(10, 21, 46, 0.9);
+  --glass-bg-hover: rgba(24, 48, 96, 0.8);
+  --glass-bg-fallback: rgba(10, 22, 48, 0.97);
+
+  --glass-border: rgba(148, 163, 184, 0.22);
+  --glass-border-strong: rgba(0, 217, 255, 0.48);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --glass-shadow: 0 14px 36px rgba(2, 6, 23, 0.54);
+  --glass-shadow-soft: 0 6px 20px rgba(2, 6, 23, 0.36);
+
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  /* Prominent Clinical Color System */
+  --accent-primary: #00d9ff;
+  --accent-secondary: #38bdf8;
+  --accent-teal: #14b8a6;
+  --accent-emerald: #22c55e;
+  --accent-green: #22c55e;
+  --accent-orange: #f97316;
+  --accent-orange-bright: #fb923c;
+  --accent-red: #ef4444;
+  --accent-red-bright: #f87171;
+  --accent-blue: #3b82f6;
+  --accent-violet: #8b5cf6;
+  --accent-amber: #f59e0b;
+  --accent-coral: #f43f5e;
+  --accent-indigo: #6366f1;
+  --accent-gradient: linear-gradient(135deg, #06b6d4 0%, #2563eb 52%, #7c3aed 100%);
+  --accent-soft: rgba(0, 217, 255, 0.16);
+
+  /* Distinctive Lemon-Green Search Field System */
+  --search-lemon: #a3e635;
+  --search-lemon-strong: #bef264;
+  --search-lemon-border: rgba(163, 230, 53, 0.72);
+  --search-lemon-bg: rgba(132, 204, 22, 0.09);
+  --search-lemon-glow: rgba(163, 230, 53, 0.32);
+
+  /* Active Sidebar Orange/Red Accent */
+  --sidebar-active-bg: linear-gradient(135deg, rgba(249, 115, 22, 0.28) 0%, rgba(239, 68, 68, 0.22) 100%);
+  --sidebar-active-border: rgba(251, 146, 60, 0.72);
+  --sidebar-active-glow: rgba(249, 115, 22, 0.36);
+  --sidebar-active-text: #fff7ed;
+  --sidebar-active-bar: linear-gradient(180deg, #fb923c 0%, #ef4444 100%);
+
+  --input-bg: rgba(6, 16, 38, 0.8);
+  --input-border: rgba(148, 163, 184, 0.28);
+  --table-row-hover: rgba(0, 217, 255, 0.08);
+  --modal-backdrop: rgba(2, 8, 23, 0.78);
+
+  /* Semantic Clinical & Workflow Status Colors */
+  --status-success: #4ade80;
+  --status-success-bg: rgba(34, 197, 94, 0.18);
+  --status-warning: #fb923c;
+  --status-warning-bg: rgba(249, 115, 22, 0.18);
+  --status-danger: #f87171;
+  --status-danger-bg: rgba(239, 68, 68, 0.2);
+  --status-info: #38bdf8;
+  --status-info-bg: rgba(37, 99, 235, 0.18);
+
+  --wf-new: #00d9ff;
+  --wf-new-bg: rgba(0, 217, 255, 0.18);
+  --wf-new-border: rgba(0, 217, 255, 0.54);
+  --wf-waiting: #60a5fa;
+  --wf-waiting-bg: rgba(59, 130, 246, 0.18);
+  --wf-waiting-border: rgba(96, 165, 250, 0.45);
+  --wf-pending: #fb923c;
+  --wf-pending-bg: rgba(249, 115, 22, 0.18);
+  --wf-pending-border: rgba(251, 146, 60, 0.52);
+  --wf-processing: #a78bfa;
+  --wf-processing-bg: rgba(139, 92, 246, 0.18);
+  --wf-processing-border: rgba(167, 139, 250, 0.48);
+  --wf-completed: #4ade80;
+  --wf-completed-bg: rgba(34, 197, 94, 0.18);
+  --wf-completed-border: rgba(74, 222, 128, 0.48);
+  --wf-urgent: #f87171;
+  --wf-urgent-bg: rgba(239, 68, 68, 0.22);
+  --wf-urgent-border: rgba(248, 113, 113, 0.58);
+}
+
+/* Light Theme: Luminous Pearl-Blue Frosted Glass + High-Contrast Midnight Ink */
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-canvas: #ebf2fa;
+  --bg-gradient:
+    radial-gradient(circle at 10% 10%, rgba(14, 165, 233, 0.13) 0%, transparent 44%),
+    radial-gradient(circle at 90% 14%, rgba(34, 197, 94, 0.12) 0%, transparent 40%),
+    radial-gradient(circle at 76% 88%, rgba(249, 115, 22, 0.1) 0%, transparent 44%),
+    linear-gradient(155deg, #f4f8fd 0%, #e8f0fa 55%, #eef7f5 100%);
+
+  --nav-navy-bg: rgba(255, 255, 255, 0.92);
+  --glass-bg: rgba(255, 255, 255, 0.82);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.94);
+  --glass-bg-minimal: rgba(255, 255, 255, 0.96);
+  --glass-bg-hover: rgba(241, 247, 255, 0.96);
+  --glass-bg-fallback: rgba(248, 250, 252, 0.98);
+
+  --glass-border: rgba(15, 23, 42, 0.11);
+  --glass-border-strong: rgba(2, 132, 199, 0.38);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --glass-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+  --glass-shadow-soft: 0 4px 16px rgba(15, 23, 42, 0.05);
+
+  --text-primary: #071c35;
+  --text-secondary: #334155;
+  --text-muted: #5b6e84;
+
+  --accent-primary: #0284c7;
+  --accent-secondary: #0369a1;
+  --accent-teal: #0d9488;
+  --accent-emerald: #16a34a;
+  --accent-green: #16a34a;
+  --accent-orange: #ea580c;
+  --accent-orange-bright: #f97316;
+  --accent-red: #dc2626;
+  --accent-red-bright: #ef4444;
+  --accent-blue: #2563eb;
+  --accent-violet: #7c3aed;
+  --accent-amber: #d97706;
+  --accent-coral: #e11d48;
+  --accent-indigo: #4f46e5;
+  --accent-gradient: linear-gradient(135deg, #0284c7 0%, #2563eb 52%, #7c3aed 100%);
+  --accent-soft: rgba(2, 132, 199, 0.11);
+
+  /* Distinctive Lemon-Green Search Field System (Light Mode) */
+  --search-lemon: #65a30d;
+  --search-lemon-strong: #4d7c0f;
+  --search-lemon-border: rgba(101, 163, 13, 0.72);
+  --search-lemon-bg: rgba(163, 230, 53, 0.16);
+  --search-lemon-glow: rgba(132, 204, 22, 0.32);
+
+  /* Active Sidebar Orange/Red Accent (Light Mode) */
+  --sidebar-active-bg: linear-gradient(135deg, rgba(249, 115, 22, 0.18) 0%, rgba(239, 68, 68, 0.14) 100%);
+  --sidebar-active-border: rgba(234, 88, 12, 0.56);
+  --sidebar-active-glow: rgba(249, 115, 22, 0.24);
+  --sidebar-active-text: #9a3412;
+  --sidebar-active-bar: linear-gradient(180deg, #f97316 0%, #dc2626 100%);
+
+  --input-bg: rgba(255, 255, 255, 0.94);
+  --input-border: rgba(15, 23, 42, 0.17);
+  --table-row-hover: rgba(2, 132, 199, 0.06);
+  --modal-backdrop: rgba(15, 23, 42, 0.48);
+
+  --status-success: #15803d;
+  --status-success-bg: rgba(34, 197, 94, 0.14);
+  --status-warning: #c2410c;
+  --status-warning-bg: rgba(249, 115, 22, 0.14);
+  --status-danger: #b91c1c;
+  --status-danger-bg: rgba(239, 68, 68, 0.14);
+  --status-info: #0369a1;
+  --status-info-bg: rgba(37, 99, 235, 0.12);
+
+  --wf-new: #0369a1;
+  --wf-new-bg: rgba(2, 132, 199, 0.12);
+  --wf-new-border: rgba(2, 132, 199, 0.44);
+  --wf-waiting: #1d4ed8;
+  --wf-waiting-bg: rgba(37, 99, 235, 0.12);
+  --wf-waiting-border: rgba(37, 99, 235, 0.36);
+  --wf-pending: #c2410c;
+  --wf-pending-bg: rgba(249, 115, 22, 0.14);
+  --wf-pending-border: rgba(234, 88, 12, 0.46);
+  --wf-processing: #6d28d9;
+  --wf-processing-bg: rgba(124, 58, 237, 0.12);
+  --wf-processing-border: rgba(124, 58, 237, 0.38);
+  --wf-completed: #15803d;
+  --wf-completed-bg: rgba(34, 197, 94, 0.14);
+  --wf-completed-border: rgba(22, 163, 74, 0.42);
+  --wf-urgent: #b91c1c;
+  --wf-urgent-bg: rgba(239, 68, 68, 0.15);
+  --wf-urgent-border: rgba(220, 38, 38, 0.46);
+}
+
+/* =========================================================
+   PER-ROLE WORKSPACE AMBIENT IDENTITY TOKENS
+   ========================================================= */
+.app-shell[data-workspace='admin'] {
+  --role-accent: #10b981;
+  --role-accent-2: #00d9ff;
+  --role-orb-1: rgba(16, 185, 129, 0.24);
+  --role-orb-2: rgba(59, 130, 246, 0.22);
+}
+
+.app-shell[data-workspace='reception'] {
+  --role-accent: #f97316;
+  --role-accent-2: #0ea5e9;
+  --role-orb-1: rgba(249, 115, 22, 0.24);
+  --role-orb-2: rgba(14, 165, 233, 0.22);
+}
+
+.app-shell[data-workspace='opd'] {
+  --role-accent: #14b8a6;
+  --role-accent-2: #22c55e;
+  --role-orb-1: rgba(20, 184, 166, 0.26);
+  --role-orb-2: rgba(34, 197, 94, 0.2);
+}
+
+.app-shell[data-workspace='lab'] {
+  --role-accent: #8b5cf6;
+  --role-accent-2: #06b6d4;
+  --role-orb-1: rgba(139, 92, 246, 0.26);
+  --role-orb-2: rgba(6, 182, 212, 0.22);
+}

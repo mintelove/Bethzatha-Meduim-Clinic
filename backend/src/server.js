@@ -47,9 +47,9 @@ const bootstrap = async () => {
     const httpServer = http.createServer(app);
     initSocketServer(httpServer);
 
-    httpServer.listen(env.port, () => {
+    httpServer.listen(env.port, '0.0.0.0', () => {
       console.log(
-        `[Server] Bethzatha Medium Clinic API running on port ${env.port} (${env.nodeEnv})`
+        `[Server] Bethzatha Medium Clinic API running on http://0.0.0.0:${env.port} (${env.nodeEnv})`
       );
     });
 

@@ -1,8 +1,16 @@
 import AuditLog from '../models/AuditLog.js';
+import User from '../models/User.js';
+import { ROLES } from '../config/constants.js';
 import {
   resolveDateIntervals,
   buildDateIntervalsMongoClause,
 } from '../utils/dateFilter.js';
+
+const DEVELOPER_HIDDEN_ACTIONS = [
+  'DEVELOPER_ACCOUNT_PROVISIONED',
+  'DEVELOPER_ACCESS_UPDATED',
+  'DEVELOPER_STATUS_VIEWED',
+];
 
 const SENSITIVE_KEYS = new Set([
   'password',
@@ -77,9 +85,32 @@ export const queryAuditLogs = async ({
   q,
   page = 1,
   limit = 25,
+  viewerRole = null,
 }) => {
   const filter = {};
   const andClauses = [];
+  if (viewerRole !== ROLES.DEVELOPER) {
+    andClauses.push({ actorRole: { $ne: ROLES.DEVELOPER } });
+    andClauses.push({ action: { $nin: DEVELOPER_HIDDEN_ACTIONS } });
+
+    const devUsers = await User.find({ role: ROLES.DEVELOPER }).select('_id').lean();
+    if (devUsers.length > 0) {
+      const devIds = devUsers.map((u) => u._id);
+      const devIdStrings = devUsers.map((u) => String(u._id));
+      andClauses.push({
+        $and: [
+          { targetUserId: { $nin: devIds } },
+          { actorId: { $nin: devIds } },
+        ],
+      });
+      if ((actorId && devIdStrings.includes(String(actorId))) || (targetUserId && devIdStrings.includes(String(targetUserId)))) {
+        return {
+          items: [],
+          meta: { page, limit, total: 0, totalPages: 1 },
+        };
+      }
+    }
+  }
   if (action && action !== 'ALL') {
     filter.action = action;
   }

@@ -16,6 +16,7 @@ import adminRoutes from './admin.routes.js';
 import appointmentRoutes from './appointment.routes.js';
 import searchRoutes from './search.routes.js';
 import transferRoutes from './transfer.routes.js';
+import developerRoutes from './developer.routes.js';
 
 const router = Router();
 
@@ -36,5 +37,6 @@ router.use('/admin', adminRoutes);
 router.use('/appointments', appointmentRoutes);
 router.use('/search', searchRoutes);
 router.use('/transfers', transferRoutes);
+router.use('/developer', developerRoutes);
 
 export default router;

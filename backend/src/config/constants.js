@@ -3,15 +3,30 @@ export const ROLES = Object.freeze({
   OPD_DOCTOR: 'OPD_DOCTOR',
   LABORATORY: 'LABORATORY',
   RECEPTIONIST: 'RECEPTIONIST',
+  DEVELOPER: 'DEVELOPER',
 });
 
 export const ALL_ROLES = Object.freeze(Object.values(ROLES));
+
+export const CLINIC_ROLES = Object.freeze([
+  ROLES.SYSTEM_ADMIN,
+  ROLES.OPD_DOCTOR,
+  ROLES.LABORATORY,
+  ROLES.RECEPTIONIST,
+  ROLES.DEVELOPER,
+]);
+
+export const isAdminRole = (role) =>
+  role === ROLES.SYSTEM_ADMIN || role === ROLES.DEVELOPER;
+
+export const isDeveloperRole = (role) => role === ROLES.DEVELOPER;
 
 export const ROLE_DASHBOARD_ROUTES = Object.freeze({
   [ROLES.SYSTEM_ADMIN]: '/admin',
   [ROLES.OPD_DOCTOR]: '/opd',
   [ROLES.LABORATORY]: '/lab',
   [ROLES.RECEPTIONIST]: '/reception',
+  [ROLES.DEVELOPER]: '/admin',
 });
 
 export const TOKEN_SCOPES = Object.freeze({

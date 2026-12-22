@@ -4,6 +4,7 @@ import {
   loginWithCredentials,
   refreshSessionToken,
   changeUserPassword,
+  changeOwnUsername,
   updateUserPreferences,
   getRefreshCookieOptions,
 } from '../services/auth.service.js';
@@ -91,6 +92,22 @@ export const changePassword = asyncHandler(async (req, res) => {
       accessToken: result.accessToken,
       mustChangePassword: false,
     },
+  });
+});
+
+export const changeUsername = asyncHandler(async (req, res) => {
+  const result = await changeOwnUsername(
+    {
+      userId: req.user._id,
+      currentPassword: req.body.currentPassword,
+      newUsername: req.body.newUsername,
+    },
+    extractReqMeta(req)
+  );
+
+  return sendSuccess(res, {
+    message: 'Username updated successfully.',
+    data: { user: result.user },
   });
 });
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Search, CreditCard, Printer, Download, Send } from 'lucide-react';
+import { Search, CreditCard, Printer, Download, Send, Lock } from 'lucide-react';
 import {
   GlassPanel,
   GlassInput,
@@ -18,6 +18,8 @@ import {
   applyDateFilterToSearchParams,
 } from '../../utils/dateFilter';
 import { BetezataLogo } from '../../components/common/BetezataLogo';
+import TransferReasonHighlight from '../../components/common/TransferReasonHighlight';
+import { formatExactCurrency } from '../../utils/transferHighlight';
 import { receptionService } from '../../services/reception.service';
 import { labService } from '../../services/lab.service';
 import { useSocket } from '../../context/SocketContext';
@@ -163,7 +165,11 @@ export default function CashierPage() {
     try {
       const details = await receptionService.getInvoiceDetails(inv._id);
       setSelectedInvoiceDetails(details);
-      setPaymentAmount(String(details.invoice.balanceAmount));
+      const lockedAmt =
+        details.authoritativeAmount != null
+          ? details.authoritativeAmount
+          : details.invoice.balanceAmount;
+      setPaymentAmount(String(lockedAmt));
       setExternalRef('');
       setIdempotencyKey(createIdempotencyKey());
     } catch (err) {
@@ -184,12 +190,23 @@ export default function CashierPage() {
   const handleConfirmPayment = async (e) => {
     e.preventDefault();
     if (!selectedInvoiceDetails?.invoice) return;
+    const isLocked = Boolean(
+      selectedInvoiceDetails.isAmountLocked ||
+        selectedInvoiceDetails.paymentTransfer?.isPaymentLocked ||
+        !policy.allowPartialPayments
+    );
+    const submitAmount = isLocked
+      ? Number(
+          selectedInvoiceDetails.authoritativeAmount ??
+            selectedInvoiceDetails.invoice.balanceAmount
+        )
+      : Number(paymentAmount);
     setSubmitting(true);
     try {
       const res = await receptionService.confirmPayment(
         {
           invoiceId: selectedInvoiceDetails.invoice._id,
-          amount: Number(paymentAmount),
+          amount: submitAmount,
           paymentMethod,
           externalTransactionRef: externalRef.trim(),
         },
@@ -504,16 +521,19 @@ export default function CashierPage() {
                         AWAITING_PAYMENT
                       </span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.2rem' }}>
-                      <strong className="tabular-nums" style={{ fontSize: '0.95rem', color: 'var(--accent-primary)' }}>
-                        {Number(inv.balanceAmount ?? inv.totalAmount ?? 500).toFixed(2)} {policy.currency}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.2rem' }}>
+                      <strong
+                        className="transfer-payment-required tabular-nums"
+                        style={{ fontSize: '0.9rem' }}
+                      >
+                        PAYMENT REQUIRED: {formatExactCurrency(inv.balanceAmount ?? inv.totalAmount, policy.currency)}
                       </strong>
                       <GlassButton
                         size="sm"
                         leftIcon={<CreditCard size={14} />}
                         onClick={() => openCollectModal(inv)}
                       >
-                        Collect 500 ETB Payment
+                        Collect Payment
                       </GlassButton>
                     </div>
                   </div>
@@ -600,13 +620,54 @@ export default function CashierPage() {
         title={`${t('cashier.invoiceNumber')}: ${selectedInvoiceDetails?.invoice?.invoiceNumber || ''}`}
         closeLabel={t('common.close')}
       >
-        {selectedInvoiceDetails && (
+        {selectedInvoiceDetails && (() => {
+          const isUnpaid = ['UNPAID', 'PARTIALLY_PAID'].includes(selectedInvoiceDetails.invoice.status);
+          const isAmountLocked = Boolean(
+            selectedInvoiceDetails.isAmountLocked ||
+              selectedInvoiceDetails.paymentTransfer?.isPaymentLocked ||
+              !policy.allowPartialPayments
+          );
+          const authoritativeAmt =
+            selectedInvoiceDetails.authoritativeAmount != null
+              ? selectedInvoiceDetails.authoritativeAmount
+              : selectedInvoiceDetails.invoice.balanceAmount;
+          const fallbackReason =
+            selectedInvoiceDetails.invoice.invoiceCategory === 'ULTRASOUND'
+              ? 'Ultrasound examination payment required'
+              : selectedInvoiceDetails.invoice.invoiceCategory === 'LABORATORY'
+                ? 'Laboratory / Radiology investigation payment required'
+                : selectedInvoiceDetails.invoice.invoiceCategory === 'PHARMACY'
+                  ? 'Medicine prescription payment required'
+                  : 'Clinic payment required';
+
+          return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             <div style={{ fontSize: '0.88rem' }}>
               <strong>{t('patients.fullName')}:</strong>{' '}
               {selectedInvoiceDetails.invoice.patientId?.fullName} (
               {selectedInvoiceDetails.invoice.patientId?.patientCode})
             </div>
+
+            {isUnpaid && (
+              <TransferReasonHighlight
+                transfer={
+                  selectedInvoiceDetails.paymentTransfer || {
+                    reason: fallbackReason,
+                    workflowStatus: 'PENDING_PAYMENT',
+                    fromDepartment:
+                      selectedInvoiceDetails.invoice.invoiceCategory === 'REGISTRATION_CONSULTATION'
+                        ? 'RECEPTION'
+                        : 'OPD',
+                    toDepartment: 'RECEPTION',
+                    authoritativeAmount: authoritativeAmt,
+                    currency: policy.currency,
+                  }
+                }
+                invoice={selectedInvoiceDetails.invoice}
+                showLockedHint={isAmountLocked}
+                label="Main Transfer Reason"
+              />
+            )}
 
             <GlassTable
               columns={[
@@ -639,7 +700,7 @@ export default function CashierPage() {
               <div>{t('common.status')}: <strong>{selectedInvoiceDetails.invoice.status}</strong></div>
             </div>
 
-            {['UNPAID', 'PARTIALLY_PAID'].includes(selectedInvoiceDetails.invoice.status) && (
+            {isUnpaid && (
               <form onSubmit={handleConfirmPayment} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
                 <GlassSelect
                   label={t('cashier.paymentMethod')}
@@ -651,14 +712,30 @@ export default function CashierPage() {
                   }))}
                 />
                 <GlassInput
-                  label={`${t('cashier.paymentAmount')} (${policy.currency})`}
+                  label={`${t('cashier.paymentAmount')} (${policy.currency})${isAmountLocked ? ' — Locked' : ''}`}
                   type="number"
                   step="0.01"
-                  value={paymentAmount}
-                  readOnly={!policy.allowPartialPayments}
-                  onChange={(e) => setPaymentAmount(e.target.value)}
+                  value={isAmountLocked ? String(authoritativeAmt) : paymentAmount}
+                  readOnly={isAmountLocked}
+                  disabled={isAmountLocked}
+                  aria-readonly={isAmountLocked}
+                  leftIcon={isAmountLocked ? <Lock size={15} /> : null}
+                  className={isAmountLocked ? 'cashier-locked-amount-input tabular-nums' : 'tabular-nums'}
+                  data-testid="cashier-payment-amount-input"
+                  onChange={(e) => {
+                    if (isAmountLocked) return;
+                    setPaymentAmount(e.target.value);
+                  }}
                   required
                 />
+                {isAmountLocked && (
+                  <div className="cashier-locked-hint" data-testid="cashier-amount-locked-hint">
+                    <Lock size={13} aria-hidden="true" />
+                    <span>
+                      Amount locked to authoritative record ({formatExactCurrency(authoritativeAmt, policy.currency)}). Cannot be edited by Receptionist.
+                    </span>
+                  </div>
+                )}
                 <GlassInput
                   label={t('cashier.externalRef')}
                   value={externalRef}
@@ -696,7 +773,8 @@ export default function CashierPage() {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
       </GlassModal>
 
       {/* Official Printable Receipt Modal */}

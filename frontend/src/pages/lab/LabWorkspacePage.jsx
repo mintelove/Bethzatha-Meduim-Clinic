@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   Lock,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
   History,
   FileEdit,
   Eye,
+  Sparkles,
 } from 'lucide-react';
 import {
   GlassPanel,
@@ -26,6 +28,8 @@ import {
   GlassNotification,
 } from '../../components/glass';
 import { labService } from '../../services/lab.service';
+import { transferService } from '../../services/transfer.service';
+import TransferReasonHighlight from '../../components/common/TransferReasonHighlight';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
@@ -35,9 +39,16 @@ import {
   getLabFlagMeta,
   resolvePatientReferenceRange,
 } from '../../utils/labFlags';
+import {
+  CLINICAL_INTERPRETATION_DISCLAIMER,
+  inferInterpretationMode,
+  getDefaultWholeTestInterpretationTemplates,
+  getDefaultParameterInterpretationTemplates,
+} from '../../utils/labInterpretationDefaults';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
 import PatientHistoryModal from '../../components/common/PatientHistoryModal';
+import StructuredInterpretationCard from '../../components/lab/StructuredInterpretationCard';
 
 export default function LabWorkspacePage() {
   const { requestId } = useParams();
@@ -58,6 +69,7 @@ export default function LabWorkspacePage() {
   const [sampleNotes, setSampleNotes] = useState('');
   const [itemForms, setItemForms] = useState({});
   const [draftStatuses, setDraftStatuses] = useState({});
+  const [generatingItemId, setGeneratingItemId] = useState('');
 
   // Final report recipient selector
   const [recipientMode, setRecipientMode] = useState('ALL');
@@ -68,6 +80,7 @@ export default function LabWorkspacePage() {
   const [amendReason, setAmendReason] = useState('');
   const [reviewOpen, setReviewOpen] = useState(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [visitTransfer, setVisitTransfer] = useState(null);
 
   const autoSaveTimersRef = useRef({});
   const itemFormsRef = useRef({});
@@ -87,6 +100,7 @@ export default function LabWorkspacePage() {
   // Immediately clear stale request/patient state whenever switching Lab requests
   useEffect(() => {
     setDetails(null);
+    setVisitTransfer(null);
     setItemForms({});
     setDraftStatuses({});
     setFeedback(null);
@@ -95,6 +109,24 @@ export default function LabWorkspacePage() {
     dirtyItemIdsRef.current.clear();
     recipientTouchedRef.current = false;
   }, [requestId]);
+
+  // Load latest transfer event for this visit so receiving Lab staff immediately see transfer reason
+  useEffect(() => {
+    const vId = details?.visitId?._id || details?.visitId;
+    if (!vId || typeof transferService?.getLatestTransferForVisit !== 'function') return undefined;
+    let cancelled = false;
+    transferService
+      .getLatestTransferForVisit(vId)
+      .then((tr) => {
+        if (!cancelled) setVisitTransfer(tr || null);
+      })
+      .catch(() => {
+        if (!cancelled) setVisitTransfer(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [details?.visitId]);
 
   useEffect(
     () => () => {
@@ -174,6 +206,8 @@ export default function LabWorkspacePage() {
                     criticalMin: eff?.criticalMin ?? tpl?.criticalMin ?? ep.criticalMin,
                     criticalMax: eff?.criticalMax ?? tpl?.criticalMax ?? ep.criticalMax,
                     sexRanges: tpl?.sexRanges || ep.sexRanges || [],
+                    interpretationTemplates: tpl?.interpretationTemplates || ep.interpretationTemplates || {},
+                    interpretation: ep.interpretation || '',
                     inputType: tpl?.inputType ?? ep.inputType,
                     flag: val === '' ? 'PENDING' : ep.flag || 'PENDING',
                   };
@@ -189,6 +223,8 @@ export default function LabWorkspacePage() {
                     referenceRange: eff?.referenceRangeText || tpl.referenceRangeText || '',
                     flag: 'PENDING',
                     comment: '',
+                    interpretation: '',
+                    interpretationTemplates: tpl.interpretationTemplates || {},
                     minNormal: eff?.minNormal ?? tpl.minNormal,
                     maxNormal: eff?.maxNormal ?? tpl.maxNormal,
                     criticalMin: eff?.criticalMin ?? tpl.criticalMin,
@@ -206,17 +242,21 @@ export default function LabWorkspacePage() {
                     referenceRange: '',
                     flag: 'PENDING',
                     comment: '',
+                    interpretation: '',
                   },
                 ];
 
           nextForms[item._id] = {
             parameters: params,
             interpretation: existing?.interpretation || '',
+            structuredInterpretation: existing?.structuredInterpretation || null,
             examinationType: existing?.examinationType || item.testNameSnapshotEn,
             clinicalIndication: existing?.clinicalIndication || data.clinicalNotes || '',
+            technique: existing?.technique || '',
             radiologyFindings: existing?.radiologyFindings || '',
             impression: existing?.impression || '',
             recommendations: existing?.recommendations || '',
+            limitations: existing?.limitations || '',
             version: existing?.version || null,
             resultStatus: existing?.resultStatus || 'NOT_ENTERED',
             lastSavedAt: existing?.lastSavedAt || existing?.updatedAt || null,
@@ -337,9 +377,12 @@ export default function LabWorkspacePage() {
               isAutoSave,
               examinationType: form.examinationType,
               clinicalIndication: form.clinicalIndication,
+              technique: form.technique || '',
               radiologyFindings: form.radiologyFindings,
               impression: form.impression,
               recommendations: form.recommendations,
+              limitations: form.limitations || '',
+              structuredInterpretation: form.structuredInterpretation || null,
             }
           : {
               labRequestItemId: item._id,
@@ -353,8 +396,10 @@ export default function LabWorkspacePage() {
                 referenceRange: p.referenceRange || '',
                 flag: p.flag || 'PENDING',
                 comment: p.comment || '',
+                interpretation: p.interpretation || '',
               })),
               interpretation: form.interpretation || '',
+              structuredInterpretation: form.structuredInterpretation || null,
             };
 
         const saved = await labService.saveResult(requestId, payload);
@@ -575,6 +620,83 @@ export default function LabWorkspacePage() {
     }
   };
 
+  const handleGenerateStructuredInterpretation = async (item) => {
+    const form = itemFormsRef.current[item._id];
+    if (!form) return;
+    setGeneratingItemId(item._id);
+    setFeedback(null);
+    try {
+      const isRadiology = item.departmentTypeSnapshot === 'RADIOLOGY';
+      const generated = await labService.generateInterpretation(requestId, {
+        labRequestItemId: item._id,
+        parameters: isRadiology
+          ? []
+          : (form.parameters || []).map((p) => ({
+              key: p.key,
+              label: p.label,
+              value: p.value ?? '',
+              unit: p.unit || '',
+              referenceRange: p.referenceRange || '',
+              flag: p.flag || 'PENDING',
+              inputType: p.inputType,
+            })),
+        examinationType: form.examinationType || '',
+        clinicalIndication: form.clinicalIndication || '',
+        technique: form.technique || '',
+        radiologyFindings: form.radiologyFindings || '',
+        impression: form.impression || '',
+        recommendations: form.recommendations || '',
+        limitations: form.limitations || '',
+      });
+
+      updateItemForm(item, (cur) => {
+        const nextParams =
+          generated.mode === 'PER_PARAMETER' && Array.isArray(generated.parameterInterpretations)
+            ? cur.parameters.map((p) => {
+                const match = generated.parameterInterpretations.find((gi) => gi.key === p.key);
+                const evalMatch = generated.evaluatedParameters?.find((ep) => ep.key === p.key);
+                return {
+                  ...p,
+                  flag: evalMatch?.flag || p.flag,
+                  interpretation: match?.interpretation || p.interpretation || '',
+                };
+              })
+            : cur.parameters.map((p) => {
+                const evalMatch = generated.evaluatedParameters?.find((ep) => ep.key === p.key);
+                return {
+                  ...p,
+                  flag: evalMatch?.flag || p.flag,
+                  interpretation: '',
+                };
+              });
+
+        return {
+          ...cur,
+          parameters: nextParams,
+          structuredInterpretation: generated,
+          interpretation:
+            generated.mode === 'WHOLE_TEST'
+              ? generated.formattedText || cur.interpretation
+              : cur.interpretation,
+        };
+      });
+
+      setFeedback({
+        type: generated.warnings?.length ? 'warning' : 'success',
+        message: generated.warnings?.length
+          ? `Structured draft generated with ${generated.warnings.length} clinical warning(s). Review carefully before saving/finalizing.`
+          : 'Structured clinical interpretation draft generated. Review and edit before finalizing.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'danger',
+        message: err.response?.data?.message || 'Failed to generate structured interpretation.',
+      });
+    } finally {
+      setGeneratingItemId('');
+    }
+  };
+
   const handleOpenReviewPopup = () => {
     if (recipientMode === 'SELECTED' && selectedDoctorIds.length === 0) {
       setFeedback({
@@ -633,6 +755,7 @@ export default function LabWorkspacePage() {
               referenceRange: p.referenceRange || '',
               flag: p.flag || 'NORMAL',
               comment: p.comment || '',
+              interpretation: p.interpretation || '',
             })),
             interpretation: form.interpretation || '',
           };
@@ -696,7 +819,11 @@ export default function LabWorkspacePage() {
   if (loading && !details) {
     return (
       <GlassPanel>
-        <p>{t('common.loading')}</p>
+        <ClinicLoadingAnimation
+          variant="page"
+          label="Loading laboratory diagnostic workspace"
+          subtitle="Bethzatha Medium Clinic · Laboratory"
+        />
       </GlassPanel>
     );
   }
@@ -801,6 +928,14 @@ export default function LabWorkspacePage() {
       />
 
       {/* Strict Backend Payment Gate Banner */}
+      {visitTransfer && (
+        <TransferReasonHighlight
+          transfer={visitTransfer}
+          label="Main Transfer Reason"
+          showLockedHint={!isPaid}
+        />
+      )}
+
       <GlassNotification
         type={isPaid ? 'success' : 'danger'}
         title={isPaid ? 'PAID' : 'UNPAID'}
@@ -1043,6 +1178,26 @@ export default function LabWorkspacePage() {
                         updateItemForm(item, (cur) => ({ ...cur, recommendations: e.target.value }))
                       }
                     />
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '0.8rem' }}>
+                      <GlassInput
+                        label="Technique"
+                        disabled={!isEditingAllowed}
+                        placeholder="e.g. Transabdominal real-time grayscale & Doppler"
+                        value={form.technique || ''}
+                        onChange={(e) =>
+                          updateItemForm(item, (cur) => ({ ...cur, technique: e.target.value }))
+                        }
+                      />
+                      <GlassInput
+                        label="Limitations"
+                        disabled={!isEditingAllowed}
+                        placeholder="e.g. Acoustic window limited by bowel gas"
+                        value={form.limitations || ''}
+                        onChange={(e) =>
+                          updateItemForm(item, (cur) => ({ ...cur, limitations: e.target.value }))
+                        }
+                      />
+                    </div>
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -1141,17 +1296,164 @@ export default function LabWorkspacePage() {
                               }
                             />
                           </div>
+                          {inferInterpretationMode({
+                            category: item.testTypeId?.categoryId || null,
+                            test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+                          }) === 'PER_PARAMETER' && (() => {
+                            const pTpls =
+                              prm.interpretationTemplates && Object.values(prm.interpretationTemplates).some(Boolean)
+                                ? prm.interpretationTemplates
+                                : getDefaultParameterInterpretationTemplates({
+                                    param: { labelEn: prm.label, inputType: prm.inputType },
+                                    category: item.testTypeId?.categoryId || null,
+                                    test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+                                  });
+                            const sampleButtons = [
+                              ['Normal', pTpls.normal],
+                              ['Low', pTpls.low],
+                              ['High', pTpls.high],
+                              ['Positive', pTpls.positive],
+                              ['Negative', pTpls.negative],
+                              ['Abnormal', pTpls.abnormal],
+                            ].filter(([, txt]) => Boolean(txt));
+                            return (
+                              <div style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '0.28rem', paddingTop: '0.25rem' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
+                                  <span style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                                    Parameter Interpretation ({prm.label}) — editable sample
+                                  </span>
+                                  {isEditingAllowed && sampleButtons.length > 0 && (
+                                    <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                                      {sampleButtons.map(([btnLbl, btnTxt]) => (
+                                        <button
+                                          key={btnLbl}
+                                          type="button"
+                                          className="glass-sidebar__badge"
+                                          style={{ cursor: 'pointer', fontSize: '0.67rem' }}
+                                          onClick={() =>
+                                            updateItemForm(item, (cur) => ({
+                                              ...cur,
+                                              parameters: cur.parameters.map((x, i) =>
+                                                i === idx ? { ...x, interpretation: btnTxt } : x
+                                              ),
+                                            }))
+                                          }
+                                        >
+                                          Use {btnLbl}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  className="glass-input"
+                                  disabled={!isEditingAllowed}
+                                  placeholder="Enter clinical interpretation for this parameter..."
+                                  value={prm.interpretation || ''}
+                                  onChange={(e) =>
+                                    updateItemForm(item, (cur) => ({
+                                      ...cur,
+                                      parameters: cur.parameters.map((x, i) =>
+                                        i === idx ? { ...x, interpretation: e.target.value } : x
+                                      ),
+                                    }))
+                                  }
+                                />
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}
-                    <GlassInput
-                      label={t('labModule.interpretation')}
-                      disabled={!isEditingAllowed}
-                      value={form.interpretation}
-                      onChange={(e) =>
-                        updateItemForm(item, (cur) => ({ ...cur, interpretation: e.target.value }))
-                      }
-                    />
+                    {(() => {
+                      const mode = inferInterpretationMode({
+                        category: item.testTypeId?.categoryId || null,
+                        test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+                      });
+                      const wTpls =
+                        item.wholeTestInterpretationTemplates ||
+                        item.testTypeId?.wholeTestInterpretationTemplates ||
+                        getDefaultWholeTestInterpretationTemplates({
+                          category: item.testTypeId?.categoryId || null,
+                          test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+                        });
+                      const isWhole = mode === 'WHOLE_TEST';
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.3rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                            <strong style={{ fontSize: '0.84rem' }}>
+                              {isWhole
+                                ? 'Overall Clinical Interpretation (Unified Whole-Test)'
+                                : 'Overall Summary Note (Optional)'}
+                            </strong>
+                            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                              {isEditingAllowed && (
+                                <GlassButton
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={generatingItemId === item._id}
+                                  leftIcon={<Sparkles size={13} />}
+                                  onClick={() => handleGenerateStructuredInterpretation(item)}
+                                >
+                                  Generate Structured Draft
+                                </GlassButton>
+                              )}
+                              {isEditingAllowed && isWhole && (
+                                [
+                                  ['Normal Sample', wTpls.normal],
+                                  ['Abnormal Sample', wTpls.commonAbnormal],
+                                  ...(wTpls.samplePatterns || []).map((sp) => [sp.label, sp.templateText]),
+                                ]
+                                  .filter(([lbl, txt]) => lbl && txt)
+                                  .slice(0, 5)
+                                  .map(([lbl, txt]) => (
+                                    <button
+                                      key={lbl}
+                                      type="button"
+                                      className="glass-sidebar__badge"
+                                      style={{ cursor: 'pointer', fontSize: '0.68rem' }}
+                                      onClick={() =>
+                                        updateItemForm(item, (cur) => ({ ...cur, interpretation: txt }))
+                                      }
+                                    >
+                                      {lbl}
+                                    </button>
+                                  ))
+                              )}
+                            </div>
+                          </div>
+                          {form.structuredInterpretation && (
+                            <StructuredInterpretationCard
+                              structured={form.structuredInterpretation}
+                              title={isWhole ? 'Structured Whole-Test Draft (Review & Edit)' : 'Structured Summary Draft'}
+                              compact
+                            />
+                          )}
+                          <textarea
+                            rows={isWhole ? 3 : 2}
+                            className="glass-input"
+                            aria-label={t('labModule.interpretation')}
+                            disabled={!isEditingAllowed}
+                            placeholder={
+                              isWhole
+                                ? 'Enter unified clinical interpretation for the entire test result...'
+                                : 'Optional overall note...'
+                            }
+                            value={form.interpretation}
+                            onChange={(e) =>
+                              updateItemForm(item, (cur) => ({ ...cur, interpretation: e.target.value }))
+                            }
+                          />
+                          {isWhole && (
+                            <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                              {CLINICAL_INTERPRETATION_DISCLAIMER}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -1378,25 +1680,87 @@ export default function LabWorkspacePage() {
                 </div>
               </>
             ) : (
-              itemForms[amendTargetItem._id].parameters.map((prm, idx) => (
-                <GlassInput
-                  key={prm.key}
-                  label={`${prm.label} (${prm.unit || 'Value'})`}
-                  value={prm.value}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setItemForms((prev) => ({
-                      ...prev,
-                      [amendTargetItem._id]: {
-                        ...prev[amendTargetItem._id],
-                        parameters: prev[amendTargetItem._id].parameters.map((x, i) =>
-                          i === idx ? { ...x, value: val } : x
-                        ),
+              <>
+                {itemForms[amendTargetItem._id].parameters.map((prm, idx) => {
+                  const amendMode = inferInterpretationMode({
+                    category: amendTargetItem.testTypeId?.categoryId || null,
+                    test:
+                      amendTargetItem.testTypeId || {
+                        code: amendTargetItem.testCodeSnapshot,
+                        nameEn: amendTargetItem.testNameSnapshotEn,
                       },
-                    }));
-                  }}
-                />
-              ))
+                  });
+                  return (
+                    <div key={prm.key} style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                      <GlassInput
+                        label={`${prm.label} (${prm.unit || 'Value'})`}
+                        value={prm.value}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setItemForms((prev) => ({
+                            ...prev,
+                            [amendTargetItem._id]: {
+                              ...prev[amendTargetItem._id],
+                              parameters: prev[amendTargetItem._id].parameters.map((x, i) =>
+                                i === idx ? { ...x, value: val } : x
+                              ),
+                            },
+                          }));
+                        }}
+                      />
+                      {amendMode === 'PER_PARAMETER' && (
+                        <textarea
+                          rows={2}
+                          className="glass-input"
+                          placeholder={`Clinical interpretation for ${prm.label}...`}
+                          value={prm.interpretation || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setItemForms((prev) => ({
+                              ...prev,
+                              [amendTargetItem._id]: {
+                                ...prev[amendTargetItem._id],
+                                parameters: prev[amendTargetItem._id].parameters.map((x, i) =>
+                                  i === idx ? { ...x, interpretation: val } : x
+                                ),
+                              },
+                            }));
+                          }}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+                <div className="glass-field">
+                  <label className="glass-field__label">
+                    {inferInterpretationMode({
+                      category: amendTargetItem.testTypeId?.categoryId || null,
+                      test:
+                        amendTargetItem.testTypeId || {
+                          code: amendTargetItem.testCodeSnapshot,
+                          nameEn: amendTargetItem.testNameSnapshotEn,
+                        },
+                    }) === 'WHOLE_TEST'
+                      ? 'Clinical Interpretation (Unified Whole-Test)'
+                      : 'Overall Summary Note (Optional)'}
+                  </label>
+                  <textarea
+                    rows={3}
+                    className="glass-input"
+                    value={itemForms[amendTargetItem._id].interpretation || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setItemForms((prev) => ({
+                        ...prev,
+                        [amendTargetItem._id]: {
+                          ...prev[amendTargetItem._id],
+                          interpretation: val,
+                        },
+                      }));
+                    }}
+                  />
+                </div>
+              </>
             )
           )}
           <GlassInput
@@ -1578,12 +1942,29 @@ export default function LabWorkspacePage() {
                               {fm.label}
                             </span>
                             <span style={{ color: 'var(--text-secondary)' }}>{p.comment || '—'}</span>
+                            {p.interpretation &&
+                              inferInterpretationMode({
+                                category: item.testTypeId?.categoryId || null,
+                                test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+                              }) === 'PER_PARAMETER' && (
+                                <div style={{ gridColumn: '1 / -1', fontSize: '0.76rem', color: 'var(--text-secondary)', paddingTop: '0.2rem' }}>
+                                  <em>Interpretation:</em> {p.interpretation}
+                                </div>
+                              )}
                           </div>
                         );
                       })}
                       {form.interpretation && (
                         <div style={{ fontSize: '0.82rem', marginTop: '0.25rem', color: 'var(--text-secondary)' }}>
-                          <strong>Interpretation:</strong> {form.interpretation}
+                          <strong>
+                            {inferInterpretationMode({
+                              category: item.testTypeId?.categoryId || null,
+                              test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+                            }) === 'WHOLE_TEST'
+                              ? 'Clinical Interpretation (Unified):'
+                              : 'Overall Note:'}
+                          </strong>{' '}
+                          {form.interpretation}
                         </div>
                       )}
                     </div>

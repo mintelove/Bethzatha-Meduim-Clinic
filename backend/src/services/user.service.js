@@ -49,8 +49,34 @@ const ensureLastAdminProtected = async (targetUser, { nextRole, nextIsActive }) 
   }
 };
 
-export const listUsers = async ({ q, role, status, page = 1, limit = 20 }) => {
+const isDeveloperActor = (actor) => actor?.role === ROLES.DEVELOPER;
+
+const assertCanAccessUserTarget = (targetUser, actor) => {
+  if (!targetUser) {
+    throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+  }
+  if (targetUser.role === ROLES.DEVELOPER && !isDeveloperActor(actor)) {
+    // Return identical 404 so Default Admin cannot discover or probe Developer accounts
+    throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+  }
+};
+
+export const listUsers = async ({ q, role, status, page = 1, limit = 20 }, actor = null) => {
+  const viewerIsDev = isDeveloperActor(actor);
   const filter = {};
+  const summaryBase = viewerIsDev ? {} : { role: { $ne: ROLES.DEVELOPER } };
+
+  if (!viewerIsDev) {
+    if (role === ROLES.DEVELOPER) {
+      return {
+        users: [],
+        summary: { totalAll: 0, activeCount: 0, inactiveCount: 0 },
+        meta: { page, limit, total: 0, totalPages: 1 },
+      };
+    }
+    filter.role = { $ne: ROLES.DEVELOPER };
+  }
+
   if (q) {
     const regex = new RegExp(escapeRegex(q), 'i');
     filter.$or = [{ username: regex }, { displayName: regex }, { department: regex }];
@@ -68,8 +94,8 @@ export const listUsers = async ({ q, role, status, page = 1, limit = 20 }) => {
   const [users, total, activeCount, inactiveCount] = await Promise.all([
     User.find(filter).sort({ createdAt: 1 }).skip(skip).limit(limit),
     User.countDocuments(filter),
-    User.countDocuments({ isActive: true }),
-    User.countDocuments({ isActive: false }),
+    User.countDocuments({ ...summaryBase, isActive: true }),
+    User.countDocuments({ ...summaryBase, isActive: false }),
   ]);
 
   return {
@@ -88,18 +114,31 @@ export const listUsers = async ({ q, role, status, page = 1, limit = 20 }) => {
   };
 };
 
-export const getUserDetails = async (userId) => {
+export const getUserDetails = async (userId, actor = null) => {
+  const viewerIsDev = isDeveloperActor(actor);
   const user = await User.findById(userId)
     .populate('createdBy', 'username displayName')
     .populate('updatedBy', 'username displayName');
 
-  if (!user) {
-    throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
-  }
+  assertCanAccessUserTarget(user, actor);
 
-  const recentLogs = await AuditLog.find({
+  const logFilter = {
     $or: [{ targetUserId: user._id }, { actorId: user._id }],
-  })
+    ...(viewerIsDev
+      ? {}
+      : {
+          actorRole: { $ne: ROLES.DEVELOPER },
+          action: {
+            $nin: [
+              'DEVELOPER_ACCOUNT_PROVISIONED',
+              'DEVELOPER_ACCESS_UPDATED',
+              'DEVELOPER_STATUS_VIEWED',
+            ],
+          },
+        }),
+  };
+
+  const recentLogs = await AuditLog.find(logFilter)
     .sort({ timestamp: -1 })
     .limit(15)
     .lean();
@@ -111,6 +150,9 @@ export const getUserDetails = async (userId) => {
 };
 
 export const createUser = async (payload, actor, reqMeta = {}) => {
+  if (payload.role === ROLES.DEVELOPER && !isDeveloperActor(actor)) {
+    throw new ApiError(403, 'FORBIDDEN_ROLE', 'You do not have permission to create this role.');
+  }
   const normalized = payload.username.trim().toLowerCase();
   const duplicate = await User.findOne({ usernameNormalized: normalized });
   if (duplicate) {
@@ -155,9 +197,7 @@ export const createUser = async (payload, actor, reqMeta = {}) => {
 
 export const renameUsername = async (userId, newUsername, actor, reqMeta = {}) => {
   const user = await User.findById(userId);
-  if (!user) {
-    throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
-  }
+  assertCanAccessUserTarget(user, actor);
 
   const trimmed = newUsername.trim();
   const normalized = trimmed.toLowerCase();
@@ -202,8 +242,10 @@ export const renameUsername = async (userId, newUsername, actor, reqMeta = {}) =
 
 export const updateUser = async (userId, payload, actor, reqMeta = {}) => {
   const user = await User.findById(userId);
-  if (!user) {
-    throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+  assertCanAccessUserTarget(user, actor);
+
+  if (payload.role === ROLES.DEVELOPER && !isDeveloperActor(actor)) {
+    throw new ApiError(403, 'FORBIDDEN_ROLE', 'You do not have permission to assign this role.');
   }
 
   if (
@@ -346,9 +388,7 @@ export const resetUserPassword = async (
   reqMeta = {}
 ) => {
   const user = await User.findById(userId);
-  if (!user) {
-    throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
-  }
+  assertCanAccessUserTarget(user, actor);
 
   const nextTempPassword = generateTemporary
     ? generateTemporaryPassword()

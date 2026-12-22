@@ -207,6 +207,49 @@ export const changeUserPassword = async ({ userId, currentPassword, newPassword 
   };
 };
 
+export const changeOwnUsername = async ({ userId, currentPassword, newUsername }, reqMeta = {}) => {
+  const cleaned = String(newUsername || '').trim();
+  const normalized = cleaned.toLowerCase();
+
+  const user = await User.findById(userId).select('+passwordHash');
+  if (!user) {
+    throw new ApiError(404, 'USER_NOT_FOUND', 'User not found.');
+  }
+
+  const validCurrent = await argon2.verify(user.passwordHash, currentPassword);
+  if (!validCurrent) {
+    throw new ApiError(400, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect.');
+  }
+
+  if (normalized === user.usernameNormalized && cleaned === user.username) {
+    throw new ApiError(400, 'USERNAME_UNCHANGED', 'New username must be different from your current username.');
+  }
+
+  const conflict = await User.findOne({
+    usernameNormalized: normalized,
+    _id: { $ne: user._id },
+  }).lean();
+  if (conflict) {
+    throw new ApiError(409, 'USERNAME_TAKEN', `Username "${cleaned}" is already in use.`);
+  }
+
+  const previousUsername = user.username;
+  user.username = cleaned;
+  user.usernameNormalized = normalized;
+  user.updatedBy = user._id;
+  await user.save();
+
+  await writeAuthAudit({
+    user,
+    action: 'AUTH_USERNAME_CHANGED',
+    status: 'SUCCESS',
+    reqMeta,
+    metadata: { previousUsername, newUsername: cleaned },
+  });
+
+  return { user: user.toJSON() };
+};
+
 export const updateUserPreferences = async ({ userId, preferredLanguage, preferredTheme }) => {
   const updates = {};
   if (preferredLanguage !== undefined) updates.preferredLanguage = preferredLanguage;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ClinicLoadingAnimation } from '../common/ClinicLoadingAnimation';
 import {
   Pill,
   CreditCard,
@@ -23,6 +24,7 @@ import { storeService } from '../../services/store.service';
 import { receptionService } from '../../services/reception.service';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
 import { formatCalendarDate } from '../../utils/visitStatus';
+import TransferReasonHighlight from '../common/TransferReasonHighlight';
 
 const makeKey = (prefix) =>
   typeof crypto !== 'undefined' && crypto.randomUUID
@@ -252,9 +254,10 @@ export default function PrescriptionDispenseModal({
       title={rx ? `Prescription Payment & Dispensing — ${rx.prescriptionNumber}` : 'Prescription Details'}
     >
       {loading && !rx ? (
-        <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-          Loading prescription details, batch availability, and invoice...
-        </div>
+        <ClinicLoadingAnimation
+          variant="modal"
+          label="Loading prescription details & batch stock"
+        />
       ) : !rx ? (
         error ? (
           <GlassNotification type="danger" message={error} />
@@ -483,9 +486,20 @@ export default function PrescriptionDispenseModal({
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <TransferReasonHighlight
+                    reason={`Medicine prescription awaiting payment & dispensing (${rx.prescriptionNumber || ''})`}
+                    workflowStatus="PENDING_PAYMENT"
+                    fromDepartment="OPD"
+                    toDepartment="RECEPTION"
+                    paymentAmount={balanceAmount}
+                    currency={currency}
+                    invoice={invoice}
+                    showLockedHint
+                    compact
+                  />
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 800, fontSize: '0.92rem', color: 'var(--status-warning)' }}>
                     <CreditCard size={16} />
-                    <span>Step A — Collect Payment ({balanceAmount.toFixed(2)} {currency}) Before Dispensing</span>
+                    <span>Step A — Collect Exact Locked Payment Before Dispensing</span>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.7rem' }}>
                     <GlassSelect

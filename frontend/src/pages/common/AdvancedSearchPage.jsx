@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   Search,
   X,
@@ -274,9 +275,10 @@ export default function AdvancedSearchPage() {
 
         {entity === 'PATIENTS' ? (
           loading && items.length === 0 ? (
-            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-              {t('common.loading')}
-            </div>
+            <ClinicLoadingAnimation
+              variant="modal"
+              label="Searching clinic records"
+            />
           ) : items.length === 0 ? (
             <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
               No matching patients found. Try searching by patient name, BMC ID, or phone number.

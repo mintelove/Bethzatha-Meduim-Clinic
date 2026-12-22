@@ -75,6 +75,31 @@ export const returnLabForPaymentSchema = z.object({
   reason: z.string().trim().min(3, 'Reason is required.').max(240).optional().default('Unpaid laboratory/radiology investigation fee'),
 });
 
+export const generateInterpretationSchema = z.object({
+  labRequestItemId: z.string().regex(objectIdRegex, 'Valid labRequestItemId is required.'),
+  parameters: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1).max(60),
+        label: z.string().trim().min(1).max(120),
+        value: z.string().trim().max(200).optional().default(''),
+        unit: z.string().trim().max(40).optional().default(''),
+        referenceRange: z.string().trim().max(120).optional().default(''),
+        flag: z.string().trim().max(32).optional(),
+        inputType: z.enum(['NUMBER', 'TEXT', 'SELECT']).optional(),
+      })
+    )
+    .optional()
+    .default([]),
+  examinationType: z.string().trim().max(160).optional().default(''),
+  clinicalIndication: z.string().trim().max(500).optional().default(''),
+  technique: z.string().trim().max(1000).optional().default(''),
+  radiologyFindings: z.string().trim().max(3000).optional().default(''),
+  impression: z.string().trim().max(1500).optional().default(''),
+  recommendations: z.string().trim().max(1500).optional().default(''),
+  limitations: z.string().trim().max(1500).optional().default(''),
+});
+
 export const saveLabResultSchema = z.object({
   labRequestItemId: z.string().regex(objectIdRegex, 'Valid labRequestItemId is required.'),
   expectedVersion: z.coerce.number().int().min(1).optional(),
@@ -88,19 +113,39 @@ export const saveLabResultSchema = z.object({
         unit: z.string().trim().max(40).optional().default(''),
         referenceRange: z.string().trim().max(120).optional().default(''),
         flag: z
-          .enum(['PENDING', 'NORMAL', 'LOW', 'HIGH', 'CRITICAL_HIGH', 'CRITICAL_LOW', 'CRITICAL', 'ABNORMAL'])
+          .enum([
+            'PENDING',
+            'NORMAL',
+            'LOW',
+            'HIGH',
+            'CRITICAL_HIGH',
+            'CRITICAL_LOW',
+            'CRITICAL',
+            'ABNORMAL',
+            'POSITIVE',
+            'NEGATIVE',
+            'REACTIVE',
+            'NON_REACTIVE',
+            'INDETERMINATE',
+            'NOT_APPLICABLE',
+            'REFERENCE_RANGE_MISSING',
+          ])
           .optional(),
         comment: z.string().trim().max(300).optional().default(''),
+        interpretation: z.string().trim().max(2500).optional().default(''),
       })
     )
     .optional()
     .default([]),
-  interpretation: z.string().trim().max(1500).optional().default(''),
+  interpretation: z.string().trim().max(5000).optional().default(''),
+  structuredInterpretation: z.any().optional().nullable(),
   examinationType: z.string().trim().max(160).optional().default(''),
   clinicalIndication: z.string().trim().max(500).optional().default(''),
+  technique: z.string().trim().max(1000).optional().default(''),
   radiologyFindings: z.string().trim().max(3000).optional().default(''),
   impression: z.string().trim().max(1500).optional().default(''),
   recommendations: z.string().trim().max(1500).optional().default(''),
+  limitations: z.string().trim().max(1500).optional().default(''),
   attachments: z
     .array(
       z.object({
@@ -141,31 +186,116 @@ export const updateCategorySchema = createCategorySchema
     message: 'At least one category field must be provided for update.',
   });
 
-const sexAgeRangeSchema = z.object({
-  sex: z.enum(['MALE', 'FEMALE', 'ANY']).optional().default('ANY'),
-  minAge: z.coerce.number().optional().nullable(),
-  maxAge: z.coerce.number().optional().nullable(),
-  minNormal: z.coerce.number().optional().nullable(),
-  maxNormal: z.coerce.number().optional().nullable(),
-  criticalMin: z.coerce.number().optional().nullable(),
-  criticalMax: z.coerce.number().optional().nullable(),
-  referenceRangeText: z.string().trim().max(120).optional().default(''),
-});
+const nullableNum = z.preprocess((v) => {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isNaN(n) ? v : n;
+}, z.number().nullable().optional());
 
-const paramTemplateSchema = z.object({
-  key: z.string().trim().min(1).max(60),
-  labelEn: z.string().trim().min(1).max(120),
-  labelAm: z.string().trim().max(120).optional().default(''),
-  unit: z.string().trim().max(40).optional().default(''),
-  referenceRangeText: z.string().trim().max(120).optional().default(''),
-  minNormal: z.coerce.number().optional().nullable(),
-  maxNormal: z.coerce.number().optional().nullable(),
-  criticalMin: z.coerce.number().optional().nullable(),
-  criticalMax: z.coerce.number().optional().nullable(),
-  sexRanges: z.array(sexAgeRangeSchema).optional().default([]),
-  inputType: z.enum(['NUMBER', 'TEXT', 'SELECT']).optional().default('TEXT'),
-  options: z.array(z.string().trim()).optional().default([]),
-});
+const sexAgeRangeSchema = z
+  .object({
+    sex: z.enum(['MALE', 'FEMALE', 'BOTH', 'ANY']).optional().default('ANY'),
+    ageGroup: z.enum(['ALL', 'ADULT', 'CHILD', 'CUSTOM']).optional().default('ALL'),
+    minAge: nullableNum,
+    maxAge: nullableNum,
+    isPregnant: z.boolean().optional().default(false),
+    minNormal: nullableNum,
+    maxNormal: nullableNum,
+    criticalMin: nullableNum,
+    criticalMax: nullableNum,
+    qualitativeReference: z.string().trim().max(120).optional().default(''),
+    referenceRangeText: z.string().trim().max(160).optional().default(''),
+  })
+  .superRefine((r, ctx) => {
+    if (r.minAge != null && r.maxAge != null && r.minAge > r.maxAge) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Minimum age cannot exceed maximum age.',
+        path: ['minAge'],
+      });
+    }
+    if (r.minNormal != null && r.maxNormal != null && r.minNormal > r.maxNormal) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Minimum reference value cannot exceed maximum reference value.',
+        path: ['minNormal'],
+      });
+    }
+    if (r.criticalMin != null && r.criticalMax != null && r.criticalMin > r.criticalMax) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Critical minimum cannot exceed critical maximum.',
+        path: ['criticalMin'],
+      });
+    }
+  });
+
+const paramInterpretationTemplateSchema = z
+  .object({
+    normal: z.string().trim().max(1500).optional().default(''),
+    low: z.string().trim().max(1500).optional().default(''),
+    high: z.string().trim().max(1500).optional().default(''),
+    positive: z.string().trim().max(1500).optional().default(''),
+    negative: z.string().trim().max(1500).optional().default(''),
+    abnormal: z.string().trim().max(1500).optional().default(''),
+    clinicalSignificance: z.string().trim().max(1500).optional().default(''),
+    limitations: z.string().trim().max(1500).optional().default(''),
+  })
+  .optional();
+
+const wholeTestInterpretationTemplateSchema = z
+  .object({
+    normal: z.string().trim().max(2000).optional().default(''),
+    commonAbnormal: z.string().trim().max(2000).optional().default(''),
+    clinicalSignificance: z.string().trim().max(2000).optional().default(''),
+    limitations: z.string().trim().max(2000).optional().default(''),
+    samplePatterns: z
+      .array(
+        z.object({
+          label: z.string().trim().max(120).default(''),
+          patternKey: z.string().trim().max(40).default(''),
+          templateText: z.string().trim().max(2000).default(''),
+        })
+      )
+      .max(20)
+      .optional()
+      .default([]),
+  })
+  .optional();
+
+const paramTemplateSchema = z
+  .object({
+    key: z.string().trim().min(1).max(60),
+    labelEn: z.string().trim().min(1).max(120),
+    labelAm: z.string().trim().max(120).optional().default(''),
+    unit: z.string().trim().max(40).optional().default(''),
+    referenceRangeText: z.string().trim().max(160).optional().default(''),
+    qualitativeReference: z.string().trim().max(120).optional().default(''),
+    minNormal: nullableNum,
+    maxNormal: nullableNum,
+    criticalMin: nullableNum,
+    criticalMax: nullableNum,
+    sexRanges: z.array(sexAgeRangeSchema).optional().default([]),
+    interpretationTemplates: paramInterpretationTemplateSchema,
+    inputType: z.enum(['NUMBER', 'TEXT', 'SELECT']).optional().default('TEXT'),
+    options: z.array(z.string().trim()).optional().default([]),
+  })
+  .superRefine((p, ctx) => {
+    if (p.minNormal != null && p.maxNormal != null && p.minNormal > p.maxNormal) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Parameter "${p.labelEn || p.key}": min normal cannot exceed max normal.`,
+        path: ['minNormal'],
+      });
+    }
+    if (p.criticalMin != null && p.criticalMax != null && p.criticalMin > p.criticalMax) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Parameter "${p.labelEn || p.key}": critical min cannot exceed critical max.`,
+        path: ['criticalMin'],
+      });
+    }
+  });
 
 const parseNullablePriceCreate = z.preprocess((val) => {
   if (val === '' || val === null || val === undefined) return null;
@@ -198,6 +328,8 @@ const testTypeFieldsBase = {
   parentPackageId: parseNullableObjectId,
   includedComponents: z.array(z.string().trim().min(1).max(160)).max(50).optional().default([]),
   parameterTemplates: z.array(paramTemplateSchema).optional().default([]),
+  interpretationMode: z.enum(['WHOLE_TEST', 'PER_PARAMETER']).optional(),
+  wholeTestInterpretationTemplates: wholeTestInterpretationTemplateSchema,
   isActive: z.boolean().optional().default(true),
 };
 

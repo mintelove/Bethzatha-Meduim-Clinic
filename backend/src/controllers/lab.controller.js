@@ -9,6 +9,7 @@ import {
   collectLabSample,
   startLabTesting,
   saveLabOrRadiologyResultDraft,
+  generateLabResultInterpretation,
   finalizeLabRequestReport,
   amendFinalizedLabResult,
   listActiveOpdDoctors,
@@ -19,6 +20,7 @@ import {
   createTestType,
   updateTestType,
   deleteTestType,
+  getTestTypeTemplateHistory,
   returnLabRequestForPayment,
 } from '../services/lab.service.js';
 
@@ -213,6 +215,26 @@ export const removeTestType = asyncHandler(async (req, res) => {
   const data = await deleteTestType(req.params.id, req.user, extractReqMeta(req));
   return sendSuccess(res, {
     message: 'Test type deleted.',
+    data,
+  });
+});
+
+export const postGenerateInterpretation = asyncHandler(async (req, res) => {
+  const interpretation = await generateLabResultInterpretation(
+    req.params.id,
+    req.body,
+    req.user
+  );
+  return sendSuccess(res, {
+    message: 'Structured clinical interpretation draft generated for clinician review.',
+    data: { interpretation },
+  });
+});
+
+export const getTestTemplateHistory = asyncHandler(async (req, res) => {
+  const data = await getTestTypeTemplateHistory(req.params.id);
+  return sendSuccess(res, {
+    message: 'Test template version history retrieved.',
     data,
   });
 });

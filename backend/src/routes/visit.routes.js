@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { ALL_ROLES, ROLES } from '../config/constants.js';
+import { CLINIC_ROLES, ROLES } from '../config/constants.js';
 import {
   authenticate,
   requirePasswordChangeCompleted,
@@ -26,7 +26,7 @@ router.use(authenticate, requirePasswordChangeCompleted);
 
 router.get(
   '/',
-  authorizeRoles(...ALL_ROLES),
+  authorizeRoles(...CLINIC_ROLES),
   validate(listVisitsQuerySchema, 'query'),
   getVisits
 );

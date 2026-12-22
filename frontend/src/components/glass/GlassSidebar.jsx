@@ -60,14 +60,19 @@ export default function GlassSidebar({
   const [openSubmenus, setOpenSubmenus] = useState(() => ({}));
 
   useEffect(() => {
-    const nextOpen = {};
+    const matchingKeys = [];
     for (const item of navItems) {
       if (item.children?.some((c) => location.pathname === c.to || location.pathname.startsWith(`${c.to}/`))) {
-        nextOpen[item.to] = true;
+        matchingKeys.push(item.to);
       }
     }
-    if (Object.keys(nextOpen).length > 0) {
-      setOpenSubmenus((prev) => ({ ...prev, ...nextOpen }));
+    if (matchingKeys.length > 0) {
+      setOpenSubmenus((prev) => {
+        if (matchingKeys.every((k) => prev[k])) return prev;
+        const next = { ...prev };
+        for (const k of matchingKeys) next[k] = true;
+        return next;
+      });
     }
   }, [location.pathname, navItems]);
 

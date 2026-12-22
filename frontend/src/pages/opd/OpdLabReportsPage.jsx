@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   FileSearch,
   Clock,
@@ -646,8 +647,8 @@ export default function OpdLabReportsPage() {
         {/* Compact Mobile Cards (<= 767px) */}
         <div className="opd-lr-mobile-cards" data-testid="opd-lab-mobile-cards">
           {loading ? (
-            <GlassCard style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>
-              Loading laboratory records...
+            <GlassCard style={{ padding: '0.75rem' }}>
+              <ClinicLoadingAnimation variant="modal" label="Loading laboratory records" />
             </GlassCard>
           ) : isEmpty ? (
             <GlassCard style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>

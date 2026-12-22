@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   TrendingUp,
   Wallet,
@@ -386,7 +387,10 @@ export default function PharmacyProfitPage() {
         }
       >
         {detailLoading && !detailData ? (
-          <p>{t('common.loading')}</p>
+          <ClinicLoadingAnimation
+            variant="modal"
+            label="Loading medicine profit breakdown"
+          />
         ) : detailData ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.65rem' }}>

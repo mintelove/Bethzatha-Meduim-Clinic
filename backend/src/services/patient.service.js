@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
+import { getOfficialClinicLogoPath } from '../utils/clinicLogo.js';
+import { CLINIC_PDF_COLORS } from '../utils/exportDesignSystem.js';
 import Patient from '../models/Patient.js';
 import PatientVisit from '../models/PatientVisit.js';
 import Invoice from '../models/Invoice.js';
@@ -771,7 +773,7 @@ export const getPatientProfile = async (patientId, actor = null) => {
   }
 
   const role = actor?.role || ROLES.SYSTEM_ADMIN;
-  const canViewFinancials = [ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN].includes(role);
+  const canViewFinancials = [ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role);
   const isLab = role === ROLES.LABORATORY;
 
   const visitSelect =
@@ -841,7 +843,7 @@ const isFinalizedHistoryResult = (res) =>
 const isReportVisibleInHistory = (reqDoc, viewerUser) => {
   if (!reqDoc) return false;
   if (!viewerUser) return true;
-  if ([ROLES.SYSTEM_ADMIN, ROLES.LABORATORY].includes(viewerUser.role)) return true;
+  if ([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER, ROLES.LABORATORY].includes(viewerUser.role)) return true;
   if (viewerUser.role === ROLES.OPD_DOCTOR) {
     if (reqDoc.workflowStatus !== 'RESULTS_READY') return true;
     if (reqDoc.reportRecipientMode !== 'SELECTED') return true;
@@ -884,6 +886,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
     [ROLES.OPD_DOCTOR]: 'OPD_CLINICAL',
     [ROLES.LABORATORY]: 'LABORATORY_DIAGNOSTICS',
     [ROLES.SYSTEM_ADMIN]: 'ADMIN_FULL',
+    [ROLES.DEVELOPER]: 'ADMIN_FULL',
   };
   const accessScope = accessScopeMap[role];
   if (!accessScope) {
@@ -1167,7 +1170,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
       .lean(),
     Prescription.find({ patientId, prescriptionStatus: { $ne: 'DRAFT' } })
       .select(
-        role === ROLES.SYSTEM_ADMIN
+        [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)
           ? undefined
           : 'prescriptionNumber visitId patientId consultationId doctorId prescribingDoctorName sourceType prescriptionMethod prescriptionStatus paymentStatus dispenseStatus dispensedBy dispensedAt clinicalNotes issuedAt createdAt'
       )
@@ -1175,7 +1178,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
       .populate('doctorId', 'username displayName')
       .populate('dispensedBy', 'username displayName')
       .populate(
-        role === ROLES.SYSTEM_ADMIN
+        [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)
           ? { path: 'invoiceId', select: 'invoiceNumber status totalAmount paidAmount balanceAmount' }
           : { path: 'doctorId', select: 'username displayName' }
       )
@@ -1216,7 +1219,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
       };
     });
     const v = visitById.get(String(req.visitId));
-    const safeReq = role === ROLES.SYSTEM_ADMIN ? req : (({ invoiceId, ...rest }) => rest)(req);
+    const safeReq = [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role) ? req : (({ invoiceId, ...rest }) => rest)(req);
     const finalizedItemsCount = items.filter((it) => Boolean(it.result)).length;
     return {
       ...safeReq,
@@ -1239,7 +1242,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
 
   let adminFinance = {};
   let auditLogs = [];
-  if (role === ROLES.SYSTEM_ADMIN) {
+  if ([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)) {
     const [invoices, payments, receipts] = await Promise.all([
       Invoice.find({ patientId }).sort({ createdAt: -1 }).lean(),
       Payment.find({ patientId })
@@ -1284,6 +1287,18 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
         { entityId: { $in: relatedIds } },
         { 'metadata.patientCode': patient.patientCode },
       ],
+      ...(role === ROLES.DEVELOPER
+        ? {}
+        : {
+            actorRole: { $ne: ROLES.DEVELOPER },
+            action: {
+              $nin: [
+                'DEVELOPER_ACCOUNT_PROVISIONED',
+                'DEVELOPER_ACCESS_UPDATED',
+                'DEVELOPER_STATUS_VIEWED',
+              ],
+            },
+          }),
     })
       .sort({ timestamp: -1 })
       .limit(60)
@@ -1313,7 +1328,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
       ultrasoundRequests: ultrasoundRequests.filter((ur) => String(ur.visitId) === vId),
       ultrasoundReports: ultrasoundReports.filter((u) => String(u.visitId) === vId),
       prescriptions: structuredPrescriptions.filter((p) => String(p.visitId) === vId),
-      ...(role === ROLES.SYSTEM_ADMIN
+      ...([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)
         ? { invoices: (adminFinance.invoices || []).filter((inv) => String(inv.visitId) === vId) }
         : {}),
     };
@@ -1387,7 +1402,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
       totalPrescriptions: structuredPrescriptions.length,
       totalUltrasounds: ultrasoundReports.length,
       activeAllergiesCount: allergies.filter((a) => a.status === 'ACTIVE').length,
-      ...(role === ROLES.SYSTEM_ADMIN
+      ...([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)
         ? {
             outstandingBalance: adminFinance.outstandingBalance,
             auditEventsCount: auditLogs.length,
@@ -1409,7 +1424,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
     prescriptions: structuredPrescriptions,
   };
 
-  if (role === ROLES.SYSTEM_ADMIN) {
+  if ([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)) {
     Object.assign(payload, adminFinance, { auditLogs });
   }
 
@@ -1890,7 +1905,7 @@ export const updateVisitQueueStatus = async (visitId, { status, note }, actor, r
   }
 
   if (status === VISIT_STATUSES.IN_CONSULTATION) {
-    if (![ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN].includes(actor.role)) {
+    if (![ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actor.role)) {
       throw new ApiError(
         403,
         'FORBIDDEN_ROLE',
@@ -1906,7 +1921,7 @@ export const updateVisitQueueStatus = async (visitId, { status, note }, actor, r
     }
     visit.assignedDoctorId = actor._id;
   } else if (status === VISIT_STATUSES.CANCELLED) {
-    if (![ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN].includes(actor.role)) {
+    if (![ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actor.role)) {
       throw new ApiError(403, 'FORBIDDEN_ROLE', 'Not authorized to cancel visit.');
     }
     if (visit.status !== VISIT_STATUSES.OPD_WAITING) {
@@ -2020,7 +2035,7 @@ export const lookupPatientByQrPayload = async (qrData, actor, reqMeta = {}) => {
     reqMeta,
   });
 
-  const canViewVisits = [ROLES.SYSTEM_ADMIN, ROLES.RECEPTIONIST, ROLES.OPD_DOCTOR].includes(actor.role);
+  const canViewVisits = [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER, ROLES.RECEPTIONIST, ROLES.OPD_DOCTOR].includes(actor.role);
   const recentVisits = canViewVisits
     ? await PatientVisit.find({ patientId: patient._id })
         .sort({ createdAt: -1 })
@@ -2040,28 +2055,45 @@ export const generatePatientQrCardPdfBuffer = async (patientId) => {
   const qrBuffer = Buffer.from(qrDataUrl.split(',')[1], 'base64');
 
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: [340, 210], margin: 16 });
+    const doc = new PDFDocument({ size: [340, 210], margin: 0 });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.rect(8, 8, 324, 194).lineWidth(1.5).stroke('#0d9488');
-    doc.fontSize(12).fillColor('#0f172a').text(clinicName, 18, 18, { width: 210 });
-    doc.fontSize(8).fillColor('#0d9488').text('PERMANENT PATIENT CARD', 18, 34);
+    // Outer card border & top branded header bar
+    doc.roundedRect(6, 6, 328, 198, 8).fillAndStroke('#FFFFFF', CLINIC_PDF_COLORS.teal);
+    doc.rect(6, 6, 328, 44).fill(CLINIC_PDF_COLORS.navy);
+    doc.rect(6, 48, 328, 3).fill(CLINIC_PDF_COLORS.teal);
 
-    doc.fontSize(11).fillColor('#0f172a').text(patient.fullName, 18, 60, { width: 195 });
-    doc.fontSize(9).fillColor('#334155').text(`Patient ID: ${patient.patientCode}`, 18, 82);
-    doc.text(`Sex: ${patient.sex}`, 18, 98);
-    doc.text(`Phone: ${patient.phone}`, 18, 114);
-    doc.text(
-      `Registered: ${new Date(patient.registrationDate).toLocaleDateString()}`,
-      18,
-      130
-    );
+    const logoPath = getOfficialClinicLogoPath();
+    let titleX = 16;
+    if (logoPath) {
+      try {
+        doc.image(logoPath, 14, 11, { fit: [34, 30] });
+        titleX = 54;
+      } catch {
+        titleX = 16;
+      }
+    }
 
-    doc.image(qrBuffer, 224, 52, { width: 92, height: 92 });
-    doc.fontSize(7).fillColor('#64748b').text('Present this card on every clinic visit.', 18, 174);
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#FFFFFF').text(String(clinicName).toUpperCase(), titleX, 15, { width: 265, lineBreak: false });
+    doc.font('Helvetica-Bold').fontSize(7).fillColor('#99F6E4').text('PERMANENT PATIENT IDENTIFICATION CARD', titleX, 31);
+
+    doc.font('Helvetica-Bold').fontSize(11.5).fillColor(CLINIC_PDF_COLORS.navy).text(patient.fullName || '—', 16, 62, { width: 200 });
+    doc.roundedRect(16, 86, 130, 18, 3).fill(CLINIC_PDF_COLORS.softTeal);
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor(CLINIC_PDF_COLORS.tealDark).text(`ID: ${patient.patientCode}`, 22, 91, { width: 120 });
+
+    doc.font('Helvetica').fontSize(8.2).fillColor(CLINIC_PDF_COLORS.textSecondary);
+    doc.text(`Sex / Age: ${patient.sex || '—'} / ${patient.ageYears != null ? `${patient.ageYears} yrs` : '—'}`, 16, 114);
+    doc.text(`Phone: ${patient.phone || '—'}`, 16, 129);
+    doc.text(`Registered: ${new Date(patient.registrationDate).toLocaleDateString()}`, 16, 144);
+
+    doc.roundedRect(224, 60, 98, 98, 5).fillAndStroke('#FFFFFF', CLINIC_PDF_COLORS.border);
+    doc.image(qrBuffer, 228, 64, { width: 90, height: 90 });
+
+    doc.moveTo(16, 174).lineTo(324, 174).lineWidth(0.5).strokeColor(CLINIC_PDF_COLORS.borderLight).stroke();
+    doc.font('Helvetica-Oblique').fontSize(6.8).fillColor(CLINIC_PDF_COLORS.muted).text('Present this permanent card on every clinic visit.', 16, 181, { width: 308, align: 'center' });
     doc.end();
   });
 };

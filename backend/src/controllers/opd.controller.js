@@ -179,7 +179,8 @@ export const postCompleteVisit = asyncHandler(async (req, res) => {
 
 export const getCatalog = asyncHandler(async (req, res) => {
   const includeInactive =
-    req.query?.includeInactive === 'true' && req.user?.role === 'SYSTEM_ADMIN';
+    req.query?.includeInactive === 'true' &&
+    ['SYSTEM_ADMIN', 'DEVELOPER'].includes(req.user?.role);
   const data = await getLabCatalog({ includeInactive });
   return sendSuccess(res, {
     message: 'Laboratory and radiology catalog retrieved.',

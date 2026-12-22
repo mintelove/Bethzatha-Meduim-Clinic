@@ -6,6 +6,12 @@ export const transferService = {
     return res.data.data;
   },
 
+  async getLatestTransferForVisit(visitId) {
+    if (!visitId) return null;
+    const res = await api.get(`/transfers/visit/${visitId}`);
+    return res.data.data?.transfer || null;
+  },
+
   async acknowledgeTransfer(transferId) {
     const res = await api.patch(`/transfers/${transferId}/acknowledge`);
     return res.data.data.transfer;

@@ -1,6 +1,16 @@
 import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
 import { getOfficialClinicLogoPath } from '../utils/clinicLogo.js';
+import {
+  CLINIC_PDF_COLORS,
+  drawClinicPdfHeader,
+  drawPdfSectionHeading,
+  drawPdfInfoCard,
+  drawPdfTable,
+  ensurePdfSpace,
+  attachPdfFooters,
+  getFlagPdfStyle,
+} from '../utils/exportDesignSystem.js';
 import LaboratoryRequest from '../models/LaboratoryRequest.js';
 import LaboratoryRequestItem from '../models/LaboratoryRequestItem.js';
 import LaboratoryResult from '../models/LaboratoryResult.js';
@@ -27,6 +37,17 @@ import { getIO } from '../config/socket.js';
 import { dispatchNotification } from './notification.service.js';
 import { recordPatientTransfer } from './transfer.service.js';
 import { computeRecentNotifications } from './dashboardTelemetry.service.js';
+import {
+  CLINICAL_INTERPRETATION_DISCLAIMER,
+  inferInterpretationMode,
+  getDefaultWholeTestInterpretationTemplates,
+  getDefaultParameterInterpretationTemplates,
+  resolveEffectiveRangeEnhanced,
+} from '../utils/labInterpretationDefaults.js';
+import {
+  classifyParameterResult,
+  generateStructuredInterpretation,
+} from './clinicalInterpretationEngine.service.js';
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const buildPatientSearchOrClauses = (raw = '') => {
@@ -799,7 +820,7 @@ export const getLabRequestDetails = async (requestId, viewerUser = null) => {
       .populate({
         path: 'testTypeId',
         select:
-          'code nameEn nameAm sampleType price categoryId parameterTemplates isPackage individuallySelectable includedComponents parentPackageId',
+          'code nameEn nameAm sampleType price categoryId parameterTemplates interpretationMode wholeTestInterpretationTemplates isPackage individuallySelectable includedComponents parentPackageId',
         populate: {
           path: 'categoryId',
           select: 'code nameEn nameAm departmentType accentColor',
@@ -817,10 +838,49 @@ export const getLabRequestDetails = async (requestId, viewerUser = null) => {
 
   const dedupedItems = dedupeRequestItemsByTestType(items).map((it) => {
     const effectiveSampleType = resolveItemSampleType(it);
+    const tplObj = it.testTypeId && typeof it.testTypeId === 'object' ? it.testTypeId : null;
+    const catObj = tplObj?.categoryId || null;
+    const interpretationMode = inferInterpretationMode({
+      category: catObj,
+      test: tplObj || { code: it.testCodeSnapshot, nameEn: it.testNameSnapshotEn },
+    });
+    const rawWhole = tplObj?.wholeTestInterpretationTemplates || {};
+    const hasWhole =
+      rawWhole.normal ||
+      rawWhole.commonAbnormal ||
+      rawWhole.clinicalSignificance ||
+      rawWhole.limitations ||
+      (Array.isArray(rawWhole.samplePatterns) && rawWhole.samplePatterns.length > 0);
+    const wholeTestInterpretationTemplates = hasWhole
+      ? rawWhole
+      : getDefaultWholeTestInterpretationTemplates({
+          category: catObj,
+          test: tplObj || { code: it.testCodeSnapshot, nameEn: it.testNameSnapshotEn },
+        });
+    const enrichedParams = (tplObj?.parameterTemplates || []).map((p) => {
+      const cur = p.interpretationTemplates || {};
+      const hasCur = Object.values(cur).some((v) => String(v || '').trim().length > 0);
+      return {
+        ...p,
+        interpretationTemplates: hasCur
+          ? cur
+          : getDefaultParameterInterpretationTemplates({ param: p, category: catObj, test: tplObj }),
+      };
+    });
     return {
       ...it,
       sampleTypeSnapshot: it.sampleTypeSnapshot || effectiveSampleType,
       effectiveSampleType,
+      interpretationMode,
+      wholeTestInterpretationTemplates,
+      testTypeId: tplObj
+        ? {
+            ...tplObj,
+            interpretationMode,
+            wholeTestInterpretationTemplates,
+            parameterTemplates: enrichedParams,
+          }
+        : it.testTypeId,
       result: results.find((r) => r.labRequestItemId.toString() === it._id.toString()) || null,
     };
   });
@@ -1097,6 +1157,15 @@ export const returnLabRequestForPayment = async (requestId, payload = {}, actor,
     entityType: 'Invoice',
     entityId: String(invoice._id),
     dedupeKey: `transfer-lab-return:${invoice._id}`,
+    metadata: {
+      requiresPayment: true,
+      paymentLocked: amountDue > 0,
+      paymentAmount: Number(amountDue.toFixed(2)),
+      currency: 'ETB',
+      invoiceId: String(invoice._id),
+      invoiceNumber: invoice.invoiceNumber,
+      reasonCode: 'LAB_RETURN_PAYMENT',
+    },
   });
 
   return {
@@ -1107,60 +1176,85 @@ export const returnLabRequestForPayment = async (requestId, payload = {}, actor,
   };
 };
 
-const resolveEffectiveRange = (template, patient = null) => {
-  if (!template) return null;
-  const patientSex = patient?.sex ? String(patient.sex).toUpperCase() : null;
-  const patientAge = patient?.ageYears != null ? Number(patient.ageYears) : null;
+const resolveEffectiveRange = (template, patient = null) =>
+  resolveEffectiveRangeEnhanced(template, patient);
 
-  if (Array.isArray(template.sexRanges) && template.sexRanges.length > 0) {
-    const matched = template.sexRanges.find((r) => {
-      const sexOk = !r.sex || r.sex === 'ANY' || r.sex === patientSex;
-      const minAgeOk = r.minAge == null || (patientAge != null && patientAge >= r.minAge);
-      const maxAgeOk = r.maxAge == null || (patientAge != null && patientAge <= r.maxAge);
-      return sexOk && minAgeOk && maxAgeOk;
-    });
-    if (matched) {
-      return {
-        minNormal: matched.minNormal ?? template.minNormal ?? null,
-        maxNormal: matched.maxNormal ?? template.maxNormal ?? null,
-        criticalMin: matched.criticalMin ?? template.criticalMin ?? null,
-        criticalMax: matched.criticalMax ?? template.criticalMax ?? null,
-        referenceRangeText: matched.referenceRangeText || template.referenceRangeText || '',
-      };
-    }
-  }
-
-  return {
-    minNormal: template.minNormal ?? null,
-    maxNormal: template.maxNormal ?? null,
-    criticalMin: template.criticalMin ?? null,
-    criticalMax: template.criticalMax ?? null,
-    referenceRangeText: template.referenceRangeText || '',
-  };
+const computeFlagFromTemplate = (valueStr, template, providedFlag, patient = null, unit = '') => {
+  const { flag } = classifyParameterResult({
+    param: {
+      key: template?.key || '',
+      label: template?.labelEn || '',
+      value: valueStr,
+      unit: unit || template?.unit || '',
+      flag: providedFlag,
+    },
+    template,
+    patient,
+  });
+  return flag;
 };
 
-const computeFlagFromTemplate = (valueStr, template, providedFlag, patient = null) => {
-  const trimmed = String(valueStr ?? '').trim();
-  if (trimmed === '') {
-    return 'PENDING';
+export const generateLabResultInterpretation = async (requestId, payload, _actor) => {
+  const labRequest = await LaboratoryRequest.findById(requestId).lean();
+  if (!labRequest) {
+    throw new ApiError(404, 'LAB_REQUEST_NOT_FOUND', 'Laboratory request not found.');
   }
-  const effective = resolveEffectiveRange(template, patient);
-  if (effective && template?.inputType === 'NUMBER') {
-    const num = Number(trimmed);
-    const hasValidBounds =
-      effective.minNormal != null ||
-      effective.maxNormal != null ||
-      effective.criticalMin != null ||
-      effective.criticalMax != null;
-    if (!Number.isNaN(num) && hasValidBounds) {
-      if (effective.criticalMax != null && num >= effective.criticalMax) return 'CRITICAL_HIGH';
-      if (effective.criticalMin != null && num <= effective.criticalMin) return 'CRITICAL_LOW';
-      if (effective.maxNormal != null && num > effective.maxNormal) return 'HIGH';
-      if (effective.minNormal != null && num < effective.minNormal) return 'LOW';
-      return 'NORMAL';
-    }
+  const item = await LaboratoryRequestItem.findOne({
+    _id: payload.labRequestItemId,
+    labRequestId: labRequest._id,
+  })
+    .populate({
+      path: 'testTypeId',
+      populate: { path: 'categoryId', select: 'code nameEn nameAm departmentType accentColor' },
+    })
+    .lean();
+  if (!item) {
+    throw new ApiError(404, 'LAB_ITEM_NOT_FOUND', 'Requested test item not found.');
   }
-  return providedFlag || 'PENDING';
+
+  const patient = await Patient.findById(labRequest.patientId)
+    .select('sex ageYears isPregnant')
+    .lean();
+
+  // Safely look up ONLY this patient's most recent prior finalized result for the same test code
+  let previousResult = null;
+  const siblingItems = await LaboratoryRequestItem.find({
+    testCodeSnapshot: item.testCodeSnapshot,
+    _id: { $ne: item._id },
+  })
+    .select('_id')
+    .limit(50)
+    .lean();
+  if (siblingItems.length > 0) {
+    previousResult = await LaboratoryResult.findOne({
+      patientId: labRequest.patientId,
+      labRequestItemId: { $in: siblingItems.map((s) => s._id) },
+      resultStatus: 'FINALIZED',
+    })
+      .sort({ finalizedAt: -1, updatedAt: -1 })
+      .select('parameters impression finalizedAt')
+      .lean();
+  }
+
+  return generateStructuredInterpretation({
+    category: item.testTypeId?.categoryId || null,
+    test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+    parameters: payload.parameters || [],
+    patient,
+    previousResult,
+    radiology:
+      item.departmentTypeSnapshot === 'RADIOLOGY'
+        ? {
+            examinationType: payload.examinationType || item.testNameSnapshotEn,
+            clinicalIndication: payload.clinicalIndication || labRequest.clinicalNotes || '',
+            technique: payload.technique || '',
+            radiologyFindings: payload.radiologyFindings || '',
+            impression: payload.impression || '',
+            recommendations: payload.recommendations || '',
+            limitations: payload.limitations || '',
+          }
+        : null,
+  });
 };
 
 export const saveLabOrRadiologyResultDraft = async (
@@ -1170,9 +1264,10 @@ export const saveLabOrRadiologyResultDraft = async (
   reqMeta = {}
 ) => {
   const labRequest = await LaboratoryRequest.findById(requestId);
-  const items = await LaboratoryRequestItem.find({ labRequestId: requestId }).populate(
-    'testTypeId'
-  );
+  const items = await LaboratoryRequestItem.find({ labRequestId: requestId }).populate({
+    path: 'testTypeId',
+    populate: { path: 'categoryId', select: 'code nameEn departmentType' },
+  });
 
   await verifyLabPaymentGate(labRequest, items);
 
@@ -1220,6 +1315,11 @@ export const saveLabOrRadiologyResultDraft = async (
     (item.testTypeId?.parameterTemplates || []).map((t) => [t.key, t])
   );
 
+  const itemInterpMode = inferInterpretationMode({
+    category: item.testTypeId?.categoryId || null,
+    test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+  });
+
   const normalizedParams = (payload.parameters || []).map((p) => {
     const tpl = templateMap.get(p.key);
     const effective = resolveEffectiveRange(tpl, templatePatient);
@@ -1229,8 +1329,10 @@ export const saveLabOrRadiologyResultDraft = async (
       value: String(p.value ?? '').trim(),
       unit: p.unit || tpl?.unit || '',
       referenceRange: p.referenceRange || effective?.referenceRangeText || tpl?.referenceRangeText || '',
-      flag: computeFlagFromTemplate(p.value, tpl, p.flag, templatePatient),
+      flag: computeFlagFromTemplate(p.value, tpl, p.flag, templatePatient, p.unit),
       comment: p.comment || '',
+      // Enforce strict separation: WHOLE_TEST items never carry per-parameter interpretations
+      interpretation: itemInterpMode === 'WHOLE_TEST' ? '' : String(p.interpretation ?? '').trim(),
     };
   });
 
@@ -1245,11 +1347,16 @@ export const saveLabOrRadiologyResultDraft = async (
   if (existingResult) {
     existingResult.parameters = normalizedParams;
     existingResult.interpretation = payload.interpretation ?? '';
+    if (payload.structuredInterpretation !== undefined) {
+      existingResult.structuredInterpretation = payload.structuredInterpretation;
+    }
     existingResult.examinationType = payload.examinationType || item.testNameSnapshotEn;
     existingResult.clinicalIndication = payload.clinicalIndication ?? '';
+    existingResult.technique = payload.technique ?? '';
     existingResult.radiologyFindings = payload.radiologyFindings ?? '';
     existingResult.impression = payload.impression ?? '';
     existingResult.recommendations = payload.recommendations ?? '';
+    existingResult.limitations = payload.limitations ?? '';
     if (Array.isArray(payload.attachments)) {
       existingResult.attachments = payload.attachments;
     }
@@ -1269,11 +1376,14 @@ export const saveLabOrRadiologyResultDraft = async (
       version: 1,
       parameters: normalizedParams,
       interpretation: payload.interpretation ?? '',
+      structuredInterpretation: payload.structuredInterpretation ?? null,
       examinationType: payload.examinationType || item.testNameSnapshotEn,
       clinicalIndication: payload.clinicalIndication ?? '',
+      technique: payload.technique ?? '',
       radiologyFindings: payload.radiologyFindings ?? '',
       impression: payload.impression ?? '',
       recommendations: payload.recommendations ?? '',
+      limitations: payload.limitations ?? '',
       attachments: Array.isArray(payload.attachments) ? payload.attachments : [],
       resultStatus: 'DRAFT',
     });
@@ -1309,7 +1419,10 @@ export const amendFinalizedLabResult = async (
   const item = await LaboratoryRequestItem.findOne({
     _id: payload.labRequestItemId,
     labRequestId: labRequest._id,
-  }).populate('testTypeId');
+  }).populate({
+    path: 'testTypeId',
+    populate: { path: 'categoryId', select: 'code nameEn departmentType' },
+  });
   if (!item) {
     throw new ApiError(404, 'LAB_ITEM_NOT_FOUND', 'Requested test item not found.');
   }
@@ -1336,6 +1449,11 @@ export const amendFinalizedLabResult = async (
     previousImpression: resultDoc.impression,
   });
 
+  const amendInterpMode = inferInterpretationMode({
+    category: item.testTypeId?.categoryId || null,
+    test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+  });
+
   resultDoc.parameters = (payload.parameters || resultDoc.parameters).map((p) => {
     const tpl = templateMap.get(p.key);
     const effective = resolveEffectiveRange(tpl, templatePatient);
@@ -1345,16 +1463,22 @@ export const amendFinalizedLabResult = async (
       value: String(p.value ?? '').trim(),
       unit: p.unit || tpl?.unit || '',
       referenceRange: p.referenceRange || effective?.referenceRangeText || tpl?.referenceRangeText || '',
-      flag: computeFlagFromTemplate(p.value, tpl, p.flag, templatePatient),
+      flag: computeFlagFromTemplate(p.value, tpl, p.flag, templatePatient, p.unit),
       comment: p.comment || '',
+      interpretation: amendInterpMode === 'WHOLE_TEST' ? '' : String(p.interpretation ?? '').trim(),
     };
   });
   if (payload.interpretation !== undefined) resultDoc.interpretation = payload.interpretation;
+  if (payload.structuredInterpretation !== undefined) {
+    resultDoc.structuredInterpretation = payload.structuredInterpretation;
+  }
   if (payload.examinationType !== undefined) resultDoc.examinationType = payload.examinationType;
   if (payload.clinicalIndication !== undefined) resultDoc.clinicalIndication = payload.clinicalIndication;
+  if (payload.technique !== undefined) resultDoc.technique = payload.technique;
   if (payload.radiologyFindings !== undefined) resultDoc.radiologyFindings = payload.radiologyFindings;
   if (payload.impression !== undefined) resultDoc.impression = payload.impression;
   if (payload.recommendations !== undefined) resultDoc.recommendations = payload.recommendations;
+  if (payload.limitations !== undefined) resultDoc.limitations = payload.limitations;
   resultDoc.lastModifiedBy = actor._id;
   resultDoc.verifiedBy = actor._id;
   resultDoc.lastSavedAt = now;
@@ -1748,88 +1872,215 @@ export const generateLabReportPdfBuffer = async (requestId) => {
   const settings = await getOrCreateGlobalSettings();
 
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 40 });
+    const doc = new PDFDocument({ size: 'A4', margin: 38, bufferPages: true });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    // Header
-    const logoPath = getOfficialClinicLogoPath();
-    if (logoPath) {
-      doc.image(logoPath, doc.page.width / 2 - 34, doc.y, { fit: [68, 48], align: 'center' });
-      doc.moveDown(2.9);
-    }
-    doc.fontSize(17).fillColor('#0f172a').text(settings.clinicNameEn, { align: 'center' });
-    doc
-      .fontSize(10)
-      .fillColor('#0d9488')
-      .text('DIAGNOSTIC LABORATORY & RADIOLOGY REPORT', { align: 'center' });
-    doc.fontSize(8.5).fillColor('#475569').text('Addis Ababa, Ethiopia', { align: 'center' });
-    doc.moveDown(0.8);
-    doc.moveTo(40, doc.y).lineTo(555, doc.y).strokeColor('#cbd5e1').stroke();
-    doc.moveDown(0.7);
-
-    // Patient & Request Metadata
     const p = details.patientId || {};
     const v = details.visitId || {};
     const dr = details.orderedByDoctorId || {};
-    doc
-      .fontSize(9.5)
-      .fillColor('#0f172a')
-      .text(`Patient Name: ${p.fullName || '—'}        Patient ID: ${p.patientCode || '—'}`)
-      .text(`Sex / Age: ${p.sex || '—'} / ${p.ageYears != null ? `${p.ageYears} yrs` : '—'}        Visit No: ${v.visitNumber || '—'}`)
-      .text(`Request No: ${details.requestNumber}        Sample No: ${details.sampleNumber || 'N/A'}`)
-      .text(`Requesting Doctor: ${dr.displayName || dr.username || '—'}        Status: ${details.workflowStatus}`)
-      .text(`Report Date: ${new Date(details.completedAt || details.updatedAt).toLocaleString()}`);
-    doc.moveDown(0.9);
+    const reportDate = new Date(details.completedAt || details.updatedAt).toLocaleString();
+
+    drawClinicPdfHeader(doc, {
+      clinicName: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      address: settings.address || 'Addis Ababa, Ethiopia',
+      phone: settings.phone || '',
+      email: settings.email || '',
+      title: 'DIAGNOSTIC LABORATORY & RADIOLOGY REPORT',
+      subtitle: settings.labReportHeaderNote || '',
+      metaRight: [
+        `Request #: ${details.requestNumber}`,
+        `Status: ${details.workflowStatus}`,
+        `Reported: ${reportDate}`,
+      ],
+    });
+
+    drawPdfInfoCard(
+      doc,
+      [
+        ['Patient Name', p.fullName || '—'],
+        ['Patient ID', p.patientCode || '—'],
+        ['Sex / Age', `${p.sex || '—'} / ${p.ageYears != null ? `${p.ageYears} yrs` : '—'}`],
+        ['Phone', p.phone || '—'],
+        ['Visit No', v.visitNumber || '—'],
+        ['Specimen / Sample No', details.sampleNumber || 'N/A'],
+        ['Sample Collected', details.sampleCollectedAt ? new Date(details.sampleCollectedAt).toLocaleString() : '—'],
+        ['Requesting Physician', dr.displayName || dr.username || '—'],
+      ],
+      { columns: 2, bg: CLINIC_PDF_COLORS.softBlue, border: CLINIC_PDF_COLORS.border }
+    );
+
+    const left = doc.page.margins.left;
+    const usableW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
 
     for (const item of details.items || []) {
       const res = item.result;
-      doc
-        .fontSize(11)
-        .fillColor('#0d9488')
-        .text(`${item.testNameSnapshotEn} (${item.departmentTypeSnapshot})`, { underline: true });
-      doc.moveDown(0.3);
+      const catLabel = item.testTypeId?.categoryId?.nameEn || item.departmentTypeSnapshot;
+      ensurePdfSpace(doc, 95);
+      drawPdfSectionHeading(doc, `${item.testNameSnapshotEn}  (${catLabel})`, {
+        accent: item.departmentTypeSnapshot === 'RADIOLOGY' ? '#6366F1' : CLINIC_PDF_COLORS.teal,
+      });
 
       if (!res) {
-        doc.fontSize(9).fillColor('#64748b').text('Result pending.');
+        doc.fontSize(8.8).fillColor(CLINIC_PDF_COLORS.muted).text('Result entry pending.');
         doc.moveDown(0.6);
         continue;
       }
 
       if (item.departmentTypeSnapshot === 'RADIOLOGY') {
+        drawPdfInfoCard(
+          doc,
+          [
+            ['Examination Type', res.examinationType || item.testNameSnapshotEn],
+            ['Clinical Indication', res.clinicalIndication || details.clinicalNotes || '—'],
+            ...(res.technique ? [['Technique', res.technique]] : []),
+          ],
+          { columns: 1, bg: CLINIC_PDF_COLORS.lightGray, border: CLINIC_PDF_COLORS.borderLight }
+        );
         doc
-          .fontSize(9.5)
-          .fillColor('#0f172a')
-          .text(`Examination Type: ${res.examinationType || item.testNameSnapshotEn}`)
-          .text(`Clinical Indication: ${res.clinicalIndication || details.clinicalNotes || '—'}`)
-          .moveDown(0.25)
-          .text(`Findings: ${res.radiologyFindings || '—'}`)
-          .moveDown(0.25)
-          .text(`Impression: ${res.impression || '—'}`)
-          .moveDown(0.25)
-          .text(`Recommendations: ${res.recommendations || '—'}`);
-      } else {
-        // Laboratory Parameter Table
-        doc
-          .fontSize(8.5)
-          .fillColor('#334155')
-          .text('Parameter                 Result          Unit         Ref. Range        Flag     Comments');
-        doc.moveTo(40, doc.y + 2).lineTo(555, doc.y + 2).strokeColor('#e2e8f0').stroke();
+          .font('Helvetica-Bold')
+          .fontSize(8.8)
+          .fillColor(CLINIC_PDF_COLORS.navy)
+          .text('Findings:')
+          .font('Helvetica')
+          .fillColor(CLINIC_PDF_COLORS.textSecondary)
+          .text(res.radiologyFindings || '—', { indent: 6 });
         doc.moveDown(0.35);
-
-        for (const prm of res.parameters || []) {
-          const line = `${String(prm.label).padEnd(24).slice(0, 24)} ${String(prm.value).padEnd(14).slice(0, 14)} ${String(prm.unit || '-').padEnd(12).slice(0, 12)} ${String(prm.referenceRange || '-').padEnd(16).slice(0, 16)} ${String(prm.flag).padEnd(8)} ${prm.comment || ''}`;
-          doc
-            .fontSize(8.5)
-            .fillColor(prm.flag === 'NORMAL' ? '#0f172a' : '#b91c1c')
-            .text(line);
+        ensurePdfSpace(doc, 46);
+        const impY = doc.y;
+        const impText = res.impression || '—';
+        const impH = Math.max(24, doc.heightOfString(impText, { width: usableW - 18 }) + 18);
+        doc.roundedRect(left, impY, usableW, impH, 4).fillAndStroke(CLINIC_PDF_COLORS.softTeal, CLINIC_PDF_COLORS.teal);
+        doc.font('Helvetica-Bold').fontSize(8.2).fillColor(CLINIC_PDF_COLORS.tealDark).text('IMPRESSION', left + 9, impY + 5);
+        doc.font('Helvetica-Bold').fontSize(8.8).fillColor(CLINIC_PDF_COLORS.text).text(impText, left + 9, impY + 15, { width: usableW - 18 });
+        doc.y = impY + impH + 7;
+        if (res.recommendations) {
+          doc.font('Helvetica-Bold').fontSize(8.5).fillColor(CLINIC_PDF_COLORS.navy).text('Recommendations: ', { continued: true }).font('Helvetica').fillColor(CLINIC_PDF_COLORS.textSecondary).text(res.recommendations);
         }
+        if (res.limitations) {
+          doc.moveDown(0.15).font('Helvetica-Bold').fontSize(8.2).fillColor(CLINIC_PDF_COLORS.muted).text('Limitations: ', { continued: true }).font('Helvetica').text(res.limitations);
+        }
+      } else {
+        const itemMode = inferInterpretationMode({
+          category: item.testTypeId?.categoryId || null,
+          test: item.testTypeId || { code: item.testCodeSnapshot, nameEn: item.testNameSnapshotEn },
+        });
 
-        if (res.interpretation) {
-          doc.moveDown(0.3);
-          doc.fontSize(9).fillColor('#334155').text(`Interpretation: ${res.interpretation}`);
+        drawPdfTable(doc, {
+          headerBg: CLINIC_PDF_COLORS.navy,
+          fontSize: 8,
+          headerFontSize: 7.8,
+          columns: [
+            { key: 'label', label: 'Test / Parameter', flex: 2.2, bold: true },
+            {
+              key: 'value',
+              label: 'Result',
+              flex: 1.2,
+              bold: true,
+              align: 'right',
+              getColor: (_val, row) => getFlagPdfStyle(row.flag).color,
+            },
+            { key: 'unit', label: 'Unit', flex: 0.9 },
+            { key: 'referenceRange', label: 'Reference Range', flex: 1.5 },
+            {
+              key: 'flag',
+              label: 'Flag',
+              flex: 1.15,
+              bold: true,
+              align: 'center',
+              getColor: (val) => getFlagPdfStyle(val).color,
+            },
+            { key: 'comment', label: 'Comment', flex: 1.2 },
+          ],
+          rows: (res.parameters || []).map((prm) => ({
+            ...prm,
+            unit: prm.unit || '—',
+            referenceRange: prm.referenceRange || '—',
+            comment: prm.comment || '—',
+          })),
+          getRowStyle: (row) => {
+            const st = getFlagPdfStyle(row.flag);
+            return ['NORMAL', 'NEGATIVE', 'NON_REACTIVE', 'PENDING', 'NOT_APPLICABLE'].includes(String(row.flag || '').toUpperCase())
+              ? null
+              : { bg: st.bg };
+          },
+          subRowRenderer:
+            itemMode === 'PER_PARAMETER'
+              ? (row, yPos, ctx) => {
+                  if (!row.interpretation || !String(row.interpretation).trim()) return yPos;
+                  const txt = `Clinical Interpretation (${row.label}): ${String(row.interpretation).trim()}`;
+                  doc.font('Helvetica-Oblique').fontSize(7.6);
+                  const h = doc.heightOfString(txt, { width: ctx.usableW - 22 }) + 8;
+                  let curY = yPos;
+                  if (curY + h > ctx.bottomLimit) {
+                    doc.addPage();
+                    curY = ctx.redrawHeader();
+                  }
+                  doc.rect(ctx.left, curY, ctx.usableW, h).fill(CLINIC_PDF_COLORS.softTeal);
+                  doc.rect(ctx.left, curY, 2.5, h).fill(CLINIC_PDF_COLORS.teal);
+                  doc.fillColor(CLINIC_PDF_COLORS.textSecondary).text(txt, ctx.left + 10, curY + 4, {
+                    width: ctx.usableW - 20,
+                  });
+                  doc.font('Helvetica');
+                  return curY + h;
+                }
+              : null,
+        });
+
+        const structuredSections = res.structuredInterpretation?.sections;
+        const hasStructured =
+          structuredSections &&
+          Object.values(structuredSections).some((val) => String(val || '').trim().length > 0);
+
+        if ((itemMode === 'WHOLE_TEST' && (hasStructured || res.interpretation)) || (!hasStructured && res.interpretation)) {
+          const boxLines = hasStructured && itemMode === 'WHOLE_TEST'
+            ? [
+                ['Result Summary', structuredSections.resultSummary],
+                ['Abnormal Findings', structuredSections.abnormalFindings],
+                ['Clinical Significance', structuredSections.clinicalSignificance],
+                ['Possible Clinical Associations', structuredSections.possibleClinicalAssociations],
+                ['Previous Result Comparison', structuredSections.previousResultComparison],
+                ['Correlation With Clinical Findings', structuredSections.correlationWithClinicalFindings],
+                ['Recommendations for Clinical Review', structuredSections.recommendationsForReview],
+                ['Limitations', structuredSections.limitations],
+              ].filter(([, val]) => val && String(val).trim())
+            : [[itemMode === 'WHOLE_TEST' ? 'Clinical Interpretation' : 'Overall Summary Note', res.interpretation]];
+
+          let estH = 26;
+          doc.font('Helvetica').fontSize(8);
+          boxLines.forEach(([k, val]) => {
+            estH += doc.heightOfString(`${k}: ${val}`, { width: usableW - 20 }) + 4;
+          });
+          ensurePdfSpace(doc, Math.min(estH + 10, 260));
+          const boxY = doc.y;
+          doc.roundedRect(left, boxY, usableW, estH, 5).fillAndStroke(CLINIC_PDF_COLORS.softTeal, CLINIC_PDF_COLORS.teal);
+          doc
+            .font('Helvetica-Bold')
+            .fontSize(8.4)
+            .fillColor(CLINIC_PDF_COLORS.tealDark)
+            .text(
+              itemMode === 'WHOLE_TEST'
+                ? 'CLINICAL INTERPRETATION (UNIFIED WHOLE-TEST)'
+                : 'OVERALL SUMMARY NOTE',
+              left + 10,
+              boxY + 6
+            );
+          let lineY = boxY + 19;
+          boxLines.forEach(([k, val]) => {
+            const isAbn = k === 'Abnormal Findings';
+            doc
+              .font('Helvetica-Bold')
+              .fontSize(7.9)
+              .fillColor(isAbn ? CLINIC_PDF_COLORS.red : CLINIC_PDF_COLORS.navy)
+              .text(`${k}: `, left + 10, lineY, { continued: true, width: usableW - 20 })
+              .font('Helvetica')
+              .fillColor(isAbn ? CLINIC_PDF_COLORS.red : CLINIC_PDF_COLORS.textSecondary)
+              .text(String(val).trim(), { width: usableW - 20 });
+            lineY = doc.y + 2.5;
+          });
+          doc.y = Math.max(boxY + estH, lineY) + 7;
         }
       }
 
@@ -1838,15 +2089,37 @@ export const generateLabReportPdfBuffer = async (requestId) => {
         res.verifiedBy?.username ||
         res.enteredBy?.displayName ||
         'Laboratory Staff';
+      ensurePdfSpace(doc, 32);
+      const sigY = doc.y;
       doc
-        .moveDown(0.3)
-        .fontSize(8.5)
-        .fillColor('#475569')
+        .font('Helvetica')
+        .fontSize(7.8)
+        .fillColor(CLINIC_PDF_COLORS.muted)
         .text(
-          `Verification Status: ${res.resultStatus} | Performed/Verified by: ${techName} | Version: ${res.version || 1}`
+          `Status: ${res.resultStatus}  |  Performed / Verified by: ${techName}  |  Version: v${res.version || 1}${
+            res.finalizedAt ? `  |  Finalized: ${new Date(res.finalizedAt).toLocaleString()}` : ''
+          }`,
+          left,
+          sigY
         );
-      doc.moveDown(0.9);
+      doc.moveDown(0.75);
     }
+
+    ensurePdfSpace(doc, 32);
+    doc
+      .font('Helvetica-Oblique')
+      .fontSize(7.2)
+      .fillColor(CLINIC_PDF_COLORS.muted)
+      .text(CLINICAL_INTERPRETATION_DISCLAIMER, { align: 'center' });
+
+    if (settings.labReportFooterNote) {
+      doc.moveDown(0.2).fontSize(7.2).text(settings.labReportFooterNote, { align: 'center' });
+    }
+
+    attachPdfFooters(doc, {
+      clinicName: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      showConfidential: true,
+    });
 
     doc.end();
   });
@@ -1989,6 +2262,76 @@ const normalizePackageFields = async (payload, selfId = null, existing = null) =
   };
 };
 
+const buildInterpretationConfig = (payload, category, existing = null) => {
+  const mode = inferInterpretationMode({
+    category,
+    test: {
+      code: payload.code || existing?.code,
+      nameEn: payload.nameEn || existing?.nameEn,
+      interpretationMode: payload.interpretationMode || existing?.interpretationMode,
+    },
+  });
+
+  const defaultWhole = getDefaultWholeTestInterpretationTemplates({
+    category,
+    test: { code: payload.code || existing?.code, nameEn: payload.nameEn || existing?.nameEn },
+  });
+  const rawWhole =
+    payload.wholeTestInterpretationTemplates !== undefined
+      ? payload.wholeTestInterpretationTemplates
+      : existing?.wholeTestInterpretationTemplates;
+
+  const hasWholeContent =
+    rawWhole &&
+    (rawWhole.normal ||
+      rawWhole.commonAbnormal ||
+      rawWhole.clinicalSignificance ||
+      rawWhole.limitations ||
+      (Array.isArray(rawWhole.samplePatterns) && rawWhole.samplePatterns.length > 0));
+
+  const wholeTestInterpretationTemplates = hasWholeContent
+    ? {
+        normal: rawWhole.normal ?? '',
+        commonAbnormal: rawWhole.commonAbnormal ?? '',
+        clinicalSignificance: rawWhole.clinicalSignificance ?? '',
+        limitations: rawWhole.limitations ?? '',
+        samplePatterns: Array.isArray(rawWhole.samplePatterns) ? rawWhole.samplePatterns : [],
+      }
+    : defaultWhole;
+
+  const parameterTemplates = (payload.parameterTemplates ?? existing?.parameterTemplates ?? []).map((p) => {
+    const plain = typeof p.toObject === 'function' ? p.toObject() : { ...p };
+    const defaults = getDefaultParameterInterpretationTemplates({
+      param: plain,
+      category,
+      test: { code: payload.code || existing?.code, nameEn: payload.nameEn || existing?.nameEn, sampleType: payload.sampleType || existing?.sampleType },
+    });
+    const cur = plain.interpretationTemplates || {};
+    const hasCur = Object.values(cur).some((v) => String(v || '').trim().length > 0);
+    return {
+      ...plain,
+      interpretationTemplates: hasCur
+        ? {
+            normal: cur.normal ?? '',
+            low: cur.low ?? '',
+            high: cur.high ?? '',
+            positive: cur.positive ?? '',
+            negative: cur.negative ?? '',
+            abnormal: cur.abnormal ?? '',
+            clinicalSignificance: cur.clinicalSignificance ?? '',
+            limitations: cur.limitations ?? '',
+          }
+        : defaults,
+    };
+  });
+
+  return {
+    interpretationMode: mode,
+    wholeTestInterpretationTemplates,
+    parameterTemplates,
+  };
+};
+
 export const createTestType = async (payload, actor, reqMeta = {}) => {
   const category = await TestCategory.findById(payload.categoryId);
   if (!category) {
@@ -2000,13 +2343,23 @@ export const createTestType = async (payload, actor, reqMeta = {}) => {
       ? null
       : Number(payload.price);
 
+  if (![ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actor.role) && normalizedPrice !== null) {
+    throw new ApiError(
+      403,
+      'PRICE_EDIT_ADMIN_ONLY',
+      'Only System Admin can configure test pricing. Leave price blank when creating a test type as Laboratory/Radiology staff.'
+    );
+  }
+
   const packageFields = await normalizePackageFields(payload);
+  const interpFields = buildInterpretationConfig(payload, category, null);
 
   const test = await LaboratoryTestType.create({
     ...payload,
     ...packageFields,
+    ...interpFields,
     code: payload.code.trim().toUpperCase(),
-    price: normalizedPrice,
+    price: [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actor.role) ? normalizedPrice : null,
   });
 
   await recordAuditLog({
@@ -2020,6 +2373,7 @@ export const createTestType = async (payload, actor, reqMeta = {}) => {
       price: test.price,
       isPackage: test.isPackage,
       individuallySelectable: test.individuallySelectable,
+      interpretationMode: test.interpretationMode,
     },
     reqMeta,
   });
@@ -2035,23 +2389,50 @@ export const updateTestType = async (testId, payload, actor, reqMeta = {}) => {
     throw new ApiError(404, 'TEST_TYPE_NOT_FOUND', 'Test type not found.');
   }
 
-  if (payload.categoryId) {
-    const category = await TestCategory.findById(payload.categoryId);
-    if (!category) {
-      throw new ApiError(404, 'CATEGORY_NOT_FOUND', 'Target test category not found.');
-    }
+  const targetCategory = payload.categoryId
+    ? await TestCategory.findById(payload.categoryId)
+    : await TestCategory.findById(test.categoryId);
+  if (!targetCategory) {
+    throw new ApiError(404, 'CATEGORY_NOT_FOUND', 'Target test category not found.');
   }
 
   const nextPayload = { ...payload };
   if (Object.prototype.hasOwnProperty.call(nextPayload, 'price')) {
-    nextPayload.price =
+    const incomingPrice =
       nextPayload.price === '' || nextPayload.price === null || nextPayload.price === undefined
         ? null
         : Number(nextPayload.price);
+    const existingPrice = test.price === undefined ? null : test.price;
+    if (![ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actor.role) && incomingPrice !== existingPrice) {
+      throw new ApiError(
+        403,
+        'PRICE_EDIT_ADMIN_ONLY',
+        'Only System Admin can modify test pricing. Laboratory/Radiology staff may edit reference ranges and clinical interpretation templates.'
+      );
+    }
+    nextPayload.price = incomingPrice;
   }
 
   const packageFields = await normalizePackageFields(nextPayload, test._id, test);
-  Object.assign(test, nextPayload, packageFields);
+  // Snapshot previous template version before updating (never alters historical finalized reports!)
+  const prevHistory = Array.isArray(test.templateHistory) ? test.templateHistory : [];
+  prevHistory.push({
+    version: Number(test.templateVersion || 1),
+    savedAt: new Date(),
+    savedBy: actor._id,
+    savedByName: actor.displayName || actor.username || '',
+    note: 'Updated reference ranges / clinical interpretation templates',
+    interpretationMode: test.interpretationMode || 'PER_PARAMETER',
+    wholeTestInterpretationTemplates: test.wholeTestInterpretationTemplates || {},
+    parameterTemplates: (test.parameterTemplates || []).map((p) =>
+      typeof p.toObject === 'function' ? p.toObject() : p
+    ),
+  });
+  test.templateHistory = prevHistory.slice(-25);
+  test.templateVersion = Number(test.templateVersion || 1) + 1;
+
+  const interpFields = buildInterpretationConfig(nextPayload, targetCategory, test);
+  Object.assign(test, nextPayload, packageFields, interpFields);
   if (nextPayload.code) test.code = nextPayload.code.trim().toUpperCase();
   await test.save();
 
@@ -2067,6 +2448,7 @@ export const updateTestType = async (testId, payload, actor, reqMeta = {}) => {
       isPackage: test.isPackage,
       individuallySelectable: test.individuallySelectable,
       parentPackageId: test.parentPackageId,
+      interpretationMode: test.interpretationMode,
     },
     reqMeta,
   });
@@ -2074,6 +2456,24 @@ export const updateTestType = async (testId, payload, actor, reqMeta = {}) => {
     { path: 'categoryId', select: 'code nameEn nameAm departmentType accentColor sortOrder isActive' },
     { path: 'parentPackageId', select: 'code nameEn nameAm price isPackage' },
   ]);
+};
+
+export const getTestTypeTemplateHistory = async (testId) => {
+  const test = await LaboratoryTestType.findById(testId)
+    .select('code nameEn interpretationMode templateVersion templateHistory')
+    .populate('templateHistory.savedBy', 'username displayName role')
+    .lean();
+  if (!test) {
+    throw new ApiError(404, 'TEST_TYPE_NOT_FOUND', 'Test type not found.');
+  }
+  return {
+    testId: test._id,
+    code: test.code,
+    nameEn: test.nameEn,
+    interpretationMode: test.interpretationMode,
+    currentVersion: Number(test.templateVersion || 1),
+    history: [...(test.templateHistory || [])].reverse(),
+  };
 };
 
 export const deleteTestType = async (testId, actor, reqMeta = {}) => {

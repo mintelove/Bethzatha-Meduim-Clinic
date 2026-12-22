@@ -1,29 +1,15 @@
 import { Navigate, Outlet } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
 import { useAuth, ROLE_HOME_PATHS } from '../context/AuthContext';
-import { BetezataLogo } from '../components/common/BetezataLogo';
+import { ClinicLoadingAnimation } from '../components/common/ClinicLoadingAnimation';
 
-export function RouteSessionLoader() {
+export function RouteSessionLoader({ label = 'Preparing your workspace' }) {
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: '0.9rem',
-        color: 'var(--text-secondary)',
-      }}
-      role="status"
-      aria-live="polite"
-    >
-      <BetezataLogo variant="icon" size="loader" animated />
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-        <Loader2 size={20} className="spin" style={{ color: 'var(--accent-primary)' }} />
-        <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>Loading Bethzatha Medium Clinic workspace...</span>
-      </div>
-    </div>
+    <ClinicLoadingAnimation
+      variant="full"
+      label={label}
+      subtitle="Bethzatha Medium Clinic"
+      showBrandSubtitle
+    />
   );
 }
 

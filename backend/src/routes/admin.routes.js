@@ -4,7 +4,7 @@ import {
   authenticate,
   requirePasswordChangeCompleted,
 } from '../middleware/auth.middleware.js';
-import { authorizeRoles } from '../middleware/rbac.middleware.js';
+import { authorizeRoles, authorizeExactRoles } from '../middleware/rbac.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
   dateWindowQuerySchema,
@@ -15,6 +15,12 @@ import {
   updateUltrasoundTemplateSchema,
   toggleUltrasoundTemplateStatusSchema,
   listUltrasoundTemplatesQuerySchema,
+  executeDataResetSchema,
+  toggleDeveloperAccessSchema,
+  restorePreviewSchema,
+  restorePreviewUploadSchema,
+  restoreExecuteSchema,
+  restoreExecuteUploadSchema,
 } from '../validators/admin.validator.js';
 import {
   getDashboard,
@@ -26,6 +32,16 @@ import {
   postCreateBackup,
   postVerifyBackupRestore,
   getBackupDownload,
+  getExportExcelBackup,
+  getExportPdfBackupReport,
+  postPreviewBackupRestore,
+  postPreviewUploadedBackupRestore,
+  postExecuteBackupRestore,
+  postExecuteUploadedBackupRestore,
+  getDataResetSummary,
+  postExecuteDataReset,
+  getAdminDeveloperStatus,
+  patchAdminDeveloperStatus,
   getAdminUltrasoundTemplates,
   getAdminUltrasoundTemplate,
   postAdminUltrasoundTemplate,
@@ -48,11 +64,31 @@ router.get('/reports/operational', validate(operationalReportQuerySchema, 'query
 router.get('/settings', getSettings);
 router.patch('/settings', validate(updateSettingsSchema), patchSettings);
 
-// Backups & Restore Verification
+// Backups, Exports & Restore (MongoDB EJSON, Excel, PDF, Merge/Overwrite)
 router.get('/backups', getBackups);
 router.post('/backups', postCreateBackup);
+router.get('/backups/export/excel', getExportExcelBackup);
+router.get('/backups/export/pdf', getExportPdfBackupReport);
+router.post('/backups/restore-preview-upload', validate(restorePreviewUploadSchema), postPreviewUploadedBackupRestore);
+router.post('/backups/restore-upload', validate(restoreExecuteUploadSchema), postExecuteUploadedBackupRestore);
 router.post('/backups/:id/verify-restore', validate(idParamSchema, 'params'), postVerifyBackupRestore);
+router.post('/backups/:id/restore-preview', validate(idParamSchema, 'params'), validate(restorePreviewSchema), postPreviewBackupRestore);
+router.post('/backups/:id/restore', validate(idParamSchema, 'params'), validate(restoreExecuteSchema), postExecuteBackupRestore);
 router.get('/backups/:id/download', validate(idParamSchema, 'params'), getBackupDownload);
+
+// Reset & Data Management (Double Admin password + automatic safety backup)
+router.get('/data/reset-summary', getDataResetSummary);
+router.post('/data/reset', validate(executeDataResetSchema), postExecuteDataReset);
+
+// Developer Access Management — strictly DEVELOPER-only (invisible & blocked for Default Admin)
+router.get('/developer', authorizeExactRoles(ROLES.DEVELOPER), getAdminDeveloperStatus);
+router.patch(
+  '/developer/:id/status',
+  authorizeExactRoles(ROLES.DEVELOPER),
+  validate(idParamSchema, 'params'),
+  validate(toggleDeveloperAccessSchema),
+  patchAdminDeveloperStatus
+);
 
 // Ultrasound Report Templates Management
 router.get('/ultrasound-templates', validate(listUltrasoundTemplatesQuerySchema, 'query'), getAdminUltrasoundTemplates);

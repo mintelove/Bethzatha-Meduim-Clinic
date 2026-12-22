@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   Activity,
   Stethoscope,
@@ -38,6 +39,8 @@ import {
 } from '../../components/glass';
 import { opdService } from '../../services/opd.service';
 import { receptionService } from '../../services/reception.service';
+import { transferService } from '../../services/transfer.service';
+import TransferReasonHighlight from '../../components/common/TransferReasonHighlight';
 import LabTestSelector from '../../components/opd/LabTestSelector';
 import { labService } from '../../services/lab.service';
 import { useSocket } from '../../context/SocketContext';
@@ -162,6 +165,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   const [activePreviewSection, setActivePreviewSection] = useState(null);
   const [lastSavedExternalRx, setLastSavedExternalRx] = useState(null);
   const [handoffBanner, setHandoffBanner] = useState(() => location.state?.handoffBanner || null);
+  const [visitTransfer, setVisitTransfer] = useState(null);
   const lastLoadedDraftVisitRef = useRef(null);
   const workspaceSeqRef = useRef(0);
   const activeVisitIdRef = useRef('');
@@ -174,6 +178,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
     if (activeVisitIdRef.current && activeVisitIdRef.current !== nextVid) {
       activeVisitIdRef.current = '';
       setActiveVisit(null);
+      setVisitTransfer(null);
       setHistoryData(null);
       setLabRequests([]);
       setVisitUltrasoundRequests([]);
@@ -277,6 +282,16 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       if (seq !== workspaceSeqRef.current) return;
       activeVisitIdRef.current = String(targetVisit._id);
       setActiveVisit(targetVisit);
+      if (typeof transferService?.getLatestTransferForVisit === 'function') {
+        transferService
+          .getLatestTransferForVisit(targetVisit._id)
+          .then((tr) => {
+            if (seq === workspaceSeqRef.current) setVisitTransfer(tr || null);
+          })
+          .catch(() => {
+            if (seq === workspaceSeqRef.current) setVisitTransfer(null);
+          });
+      }
       const validHist =
         hist?.patient?._id && String(hist.patient._id) === targetPatientId ? hist : null;
       setHistoryData(validHist);
@@ -1251,6 +1266,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       };
       setHandoffBanner(completedBanner);
       setActiveVisit(null);
+      setVisitTransfer(null);
       setHistoryData(null);
       setConsultationDoc(null);
       setDiagnoses([]);
@@ -1274,7 +1290,11 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   if (loading && !activeVisit) {
     return (
       <GlassPanel>
-        <p>{t('common.loading')}</p>
+        <ClinicLoadingAnimation
+          variant="page"
+          label="Loading OPD consultation workspace"
+          subtitle="Bethzatha Medium Clinic · OPD"
+        />
       </GlassPanel>
     );
   }
@@ -1505,6 +1525,13 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
 
   return (
     <PageContent>
+      {visitTransfer && (
+        <TransferReasonHighlight
+          transfer={visitTransfer}
+          label="Main Transfer Reason"
+        />
+      )}
+
       {/* Visit Switcher + Patient Demographics & Allergies Header */}
       <GlassPanel elevated>
         <div

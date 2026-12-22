@@ -10,6 +10,7 @@ import {
   ExternalLink,
   RefreshCw,
 } from 'lucide-react';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   GlassPanel,
   GlassCard,
@@ -317,8 +318,8 @@ export default function OpdPrescriptionsPage() {
         {/* Compact Mobile Cards (<= 767px) */}
         <div className="opd-lr-mobile-cards" data-testid="opd-rx-mobile-cards">
           {loading ? (
-            <GlassCard style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>
-              Loading prescriptions...
+            <GlassCard style={{ padding: '0.75rem' }}>
+              <ClinicLoadingAnimation variant="modal" label="Loading prescriptions" />
             </GlassCard>
           ) : isEmpty ? (
             <GlassCard style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>

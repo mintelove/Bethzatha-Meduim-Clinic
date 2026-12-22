@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   ShoppingBag,
   Search,
@@ -293,7 +294,10 @@ export default function WalkInPharmacyPosPage() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', maxHeight: '520px', overflowY: 'auto' }}>
               {loading ? (
-                <p style={{ color: 'var(--text-muted)' }}>{t('common.loading')}</p>
+                <ClinicLoadingAnimation
+                  variant="inline"
+                  label="Loading pharmacy catalog"
+                />
               ) : filteredMedicines.length === 0 ? (
                 <p style={{ color: 'var(--text-muted)' }}>No catalog medicines match your search.</p>
               ) : (

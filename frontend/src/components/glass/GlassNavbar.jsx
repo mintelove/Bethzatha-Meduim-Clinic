@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Menu, LogOut, Sun, Moon, Languages, User, Search, Clock } from 'lucide-react';
+import { Bell, Menu, LogOut, Sun, Moon, Languages, User, Search, Clock, Settings } from 'lucide-react';
 import GlassButton from './GlassButton';
 import GlassDropdown from './GlassDropdown';
 import { BetezataLogo } from '../common/BetezataLogo';
@@ -15,6 +15,7 @@ export default function GlassNavbar({
   onChangeLanguage,
   onOpenMobileMenu,
   onLogout,
+  onOpenAccount = null,
   notificationCount = 0,
   bellRinging = false,
   notificationsOpen = false,
@@ -192,6 +193,16 @@ export default function GlassNavbar({
               label: `${user?.username || ''} (${roleLabel})`,
               onClick: () => {},
             },
+            ...(onOpenAccount
+              ? [
+                  {
+                    key: 'account',
+                    label: labels.accountSettings || 'Account Settings',
+                    icon: <Settings size={15} />,
+                    onClick: onOpenAccount,
+                  },
+                ]
+              : []),
             {
               key: 'logout',
               label: labels.logout || 'Sign Out',

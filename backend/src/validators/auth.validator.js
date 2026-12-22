@@ -25,6 +25,18 @@ export const changePasswordSchema = z.object({
     .regex(/[0-9]/, 'New password must include at least one number.'),
 });
 
+export const changeUsernameSchema = z.object({
+  currentPassword: z
+    .string({ required_error: 'Current password is required.' })
+    .min(1, 'Current password is required.'),
+  newUsername: z
+    .string({ required_error: 'New username is required.' })
+    .trim()
+    .min(2, 'Username must be at least 2 characters.')
+    .max(60, 'Username must not exceed 60 characters.')
+    .regex(/^[A-Za-z0-9._\- ]+$/, 'Username may contain only letters, numbers, spaces, dots, hyphens, and underscores.'),
+});
+
 export const updatePreferencesSchema = z
   .object({
     preferredLanguage: z.enum(LANGUAGES).optional(),

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   FileCheck2,
   Search,
@@ -480,9 +481,10 @@ export default function LabPreviousResultsPage() {
                 }}
               >
                 {patientsLoading ? (
-                  <div style={{ padding: '0.6rem', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                    Searching matching patients...
-                  </div>
+                  <ClinicLoadingAnimation
+                    variant="sm"
+                    label="Searching matching patients"
+                  />
                 ) : patientSuggestions.length === 0 ? (
                   <div style={{ padding: '0.6rem', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                     No matching patients found.

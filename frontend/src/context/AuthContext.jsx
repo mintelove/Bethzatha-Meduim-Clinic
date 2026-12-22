@@ -40,6 +40,7 @@ export const ROLE_HOME_PATHS = {
   OPD_DOCTOR: '/opd',
   LABORATORY: '/lab',
   RECEPTIONIST: '/reception',
+  DEVELOPER: '/admin',
 };
 
 export function AuthProvider({ children }) {

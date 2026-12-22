@@ -15,7 +15,7 @@ import {
   PackageSearch,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
 import OpdDashboardPage from '../opd/OpdDashboardPage';
 import OpdQueuePage from '../opd/OpdQueuePage';
 import ConsultationWorkspacePage from '../opd/ConsultationWorkspacePage';
@@ -32,13 +32,22 @@ export default function OpdDashboardShell() {
   const { t } = useTranslation();
   const auth = useAuth();
   const location = useLocation();
-  const isAdmin = auth?.user?.role === 'SYSTEM_ADMIN';
+  const isAdmin = ['SYSTEM_ADMIN', 'DEVELOPER'].includes(auth?.user?.role);
+  const adminHomePath = ROLE_HOME_PATHS[auth?.user?.role] || '/admin';
   const activeConsultMatch = location.pathname.match(/^\/opd\/consultation\/([a-f\d]{24})/i);
   const currentVisitId = activeConsultMatch ? activeConsultMatch[1] : '';
 
   const navItems = [
     ...(isAdmin
-      ? [{ group: 'Switch Workspace', to: '/admin', label: t('nav.adminDashboard', { defaultValue: 'Back to Admin' }), icon: ShieldCheck, end: true }]
+      ? [
+          {
+            group: 'Switch Workspace',
+            to: adminHomePath,
+            label: t('nav.backToAdmin', { defaultValue: 'Back to Admin' }),
+            icon: ShieldCheck,
+            end: true,
+          },
+        ]
       : []),
     { group: 'Overview', to: '/opd', label: t('nav.overview'), icon: LayoutDashboard, end: true },
     { group: 'Clinical Care', to: '/opd/queue', label: t('nav.opdQueue'), icon: ListOrdered },

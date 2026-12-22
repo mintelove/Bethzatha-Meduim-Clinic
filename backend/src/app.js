@@ -21,7 +21,17 @@ app.use(
   })
 );
 app.use(cors(corsOptions));
-app.use(express.json({ limit: '1mb' }));
+const jsonSmall = express.json({ limit: '1mb' });
+const jsonBackupUpload = express.json({ limit: '35mb' });
+app.use((req, res, next) => {
+  if (
+    req.path === '/api/v1/admin/backups/restore-preview-upload' ||
+    req.path === '/api/v1/admin/backups/restore-upload'
+  ) {
+    return jsonBackupUpload(req, res, next);
+  }
+  return jsonSmall(req, res, next);
+});
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
 app.use(sanitizeRequest);

@@ -41,6 +41,16 @@ export const labService = {
     return res.data.data.result;
   },
 
+  async generateInterpretation(id, payload) {
+    const res = await api.post(`/lab/requests/${id}/generate-interpretation`, payload);
+    return res.data.data.interpretation;
+  },
+
+  async getTestTemplateHistory(testId) {
+    const res = await api.get(`/lab/catalog/tests/${testId}/history`);
+    return res.data.data;
+  },
+
   async getOpdDoctors() {
     const res = await api.get('/lab/opd-doctors');
     return res.data.data.doctors || [];

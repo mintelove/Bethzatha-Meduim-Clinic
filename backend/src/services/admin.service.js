@@ -1,6 +1,19 @@
 import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
+import {
+  CLINIC_EXCEL_COLORS,
+  CLINIC_PDF_COLORS,
+  addClinicExcelBanner,
+  attachPdfFooters,
+  drawClinicPdfHeader,
+  drawPdfInfoCard,
+  drawPdfSectionHeading,
+  drawPdfTable,
+  sanitizeSheetName,
+  styleExcelDataRow,
+  styleExcelHeaderAndFreeze,
+} from '../utils/exportDesignSystem.js';
 import User from '../models/User.js';
 import Patient from '../models/Patient.js';
 import PatientVisit from '../models/PatientVisit.js';
@@ -1145,7 +1158,7 @@ export const formatFinancialExportPayload = (report, section = 'ALL') => {
 /* 5. 8 OPERATIONAL REPORTS                                                   */
 /* -------------------------------------------------------------------------- */
 
-export const getOperationalReport = async (query = {}) => {
+export const getOperationalReport = async (query = {}, viewerRole = ROLES.SYSTEM_ADMIN) => {
   const settings = await getOrCreateGlobalSettings();
   const win = resolveDateWindow(query, settings.timezone);
   const range = mongoRange(win);
@@ -1327,14 +1340,29 @@ export const getOperationalReport = async (query = {}) => {
       medicine: b.medicineId?.genericName || '',
       batchNumber: b.batchNumber,
       remainingQuantity: b.remainingQuantity,
-      expiryDate: new Date(b.expiryDate).toISOString().slice(0, 10),
+      expiryDate: b.expiryDate ? new Date(b.expiryDate).toISOString().slice(0, 10) : 'UNVERIFIED',
       status: b.status,
     }));
     summary = { totalBatches: rows.length };
   } else {
     // USER_ACTIVITY
     title = 'User Activity Audit Report';
-    const logs = await AuditLog.find(range ? { timestamp: range } : {})
+    const auditFilter = {
+      ...(range ? { timestamp: range } : {}),
+      ...(viewerRole === ROLES.DEVELOPER
+        ? {}
+        : {
+            actorRole: { $ne: ROLES.DEVELOPER },
+            action: {
+              $nin: [
+                'DEVELOPER_ACCOUNT_PROVISIONED',
+                'DEVELOPER_ACCESS_UPDATED',
+                'DEVELOPER_STATUS_VIEWED',
+              ],
+            },
+          }),
+    };
+    const logs = await AuditLog.find(auditFilter)
       .sort({ timestamp: -1 })
       .limit(200)
       .lean();
@@ -1364,107 +1392,162 @@ export const getOperationalReport = async (query = {}) => {
 /* 6. GENERIC TABLE -> PDF & EXCEL EXPORTERS                                  */
 /* -------------------------------------------------------------------------- */
 
-export const generateTablePdfBuffer = async ({ title, dateWindow, columns, rows, summary }) => {
+const inferOperationalColFmt = (col) => {
+  const k = String(col?.key || '').toLowerCase();
+  if (/(amount|price|cost|revenue|subtotal|discount|totalvalue)/.test(k)) return '#,##0.00';
+  if (/(quantity|remaining|ageyears|tokennumber)/.test(k)) return '#,##0';
+  return null;
+};
+
+export const generateTablePdfBuffer = async ({ title, dateWindow, columns = [], rows = [], summary = {} }) => {
   const settings = await getOrCreateGlobalSettings();
+  const periodStr = `${dateWindow?.startDate || 'All'} to ${dateWindow?.endDate || 'Present'}`;
+  const tz = dateWindow?.timezone || settings.timezone || 'Africa/Addis_Ababa';
 
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36 });
+    const doc = new PDFDocument({
+      size: 'A4',
+      layout: 'landscape',
+      margin: 34,
+      bufferPages: true,
+      info: {
+        Title: `${settings.clinicNameEn || 'Bethzatha Medium Clinic'} — ${title}`,
+        Author: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      },
+    });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.fontSize(16).fillColor('#0f172a').text(settings.clinicNameEn);
-    doc.fontSize(12).fillColor('#0f766e').text(title);
-    doc
-      .fontSize(8.5)
-      .fillColor('#475569')
-      .text(
-        `Period: ${dateWindow?.startDate || 'All'} to ${dateWindow?.endDate || 'Present'} (${dateWindow?.timezone || settings.timezone})`
-      );
-    doc.moveDown(0.75);
-
-    const startX = 36;
-    const usableWidth = doc.page.width - 72;
-    const colWidth = usableWidth / Math.max(1, columns.length);
-
-    const drawHeader = (yPos) => {
-      doc.rect(startX, yPos, usableWidth, 20).fill('#0f172a');
-      doc.fillColor('#ffffff').fontSize(8);
-      columns.forEach((c, i) => {
-        doc.text(c.label, startX + i * colWidth + 4, yPos + 6, {
-          width: colWidth - 8,
-          ellipsis: true,
-        });
-      });
-    };
-
-    let y = doc.y;
-    drawHeader(y);
-    y += 22;
-
-    rows.forEach((row, rIdx) => {
-      if (y > doc.page.height - 60) {
-        doc.addPage();
-        y = 36;
-        drawHeader(y);
-        y += 22;
-      }
-      if (rIdx % 2 === 0) doc.rect(startX, y - 2, usableWidth, 18).fill('#f8fafc');
-      doc.fillColor('#0f172a').fontSize(8);
-      columns.forEach((c, i) => {
-        doc.text(String(row[c.key] ?? ''), startX + i * colWidth + 4, y + 3, {
-          width: colWidth - 8,
-          ellipsis: true,
-        });
-      });
-      y += 18;
+    drawClinicPdfHeader(doc, {
+      clinicName: settings.clinicNameEn || 'BETHZATHA MEDIUM CLINIC',
+      address: settings.address || '',
+      phone: settings.phone || '',
+      email: settings.email || '',
+      title: String(title || 'OPERATIONAL REPORT').toUpperCase(),
+      subtitle: `Operational Analytics Export · ${rows.length} record(s)`,
+      metaRight: [
+        `Period: ${periodStr}`,
+        `Timezone: ${tz}`,
+        `Generated: ${new Date().toLocaleString()}`,
+      ],
+      compact: true,
     });
 
-    doc.y = y + 8;
-    doc
-      .fontSize(9)
-      .fillColor('#0f172a')
-      .text(
-        `Summary: ${Object.entries(summary || {})
-          .map(([k, v]) => `${k}: ${v}`)
-          .join(' | ')}`
-      );
+    const summaryEntries = Object.entries(summary || {}).map(([k, v]) => [
+      k.replace(/([A-Z])/g, ' $1').replace(/^./, (s) => s.toUpperCase()).trim(),
+      typeof v === 'number' ? v.toLocaleString('en-US') : String(v ?? '—'),
+    ]);
+    if (summaryEntries.length > 0) {
+      drawPdfInfoCard(doc, summaryEntries, {
+        columns: Math.min(4, Math.max(1, summaryEntries.length)),
+        bg: CLINIC_PDF_COLORS.softTeal,
+        border: CLINIC_PDF_COLORS.teal,
+        fontSize: 8.2,
+      });
+    }
 
+    drawPdfTable(doc, {
+      columns: columns.map((c) => {
+        const isNum = Boolean(inferOperationalColFmt(c));
+        return {
+          key: c.key,
+          label: c.label,
+          flex: Math.max(0.7, (Number(c.width) || 16) / 14),
+          align: isNum ? 'right' : 'left',
+        };
+      }),
+      rows,
+      headerBg: CLINIC_PDF_COLORS.navy,
+      fontSize: 7.8,
+      headerFontSize: 7.8,
+      emptyMessage: 'No operational records match the selected date range.',
+    });
+
+    if (summaryEntries.length > 0) {
+      drawPdfSectionHeading(doc, 'Report Summary', { accent: CLINIC_PDF_COLORS.teal, compact: true });
+      drawPdfInfoCard(doc, summaryEntries, {
+        columns: Math.min(4, Math.max(1, summaryEntries.length)),
+        bg: CLINIC_PDF_COLORS.lightGray,
+        fontSize: 8.2,
+      });
+    }
+
+    attachPdfFooters(doc, {
+      clinicName: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      label: title || 'Operational Report',
+    });
     doc.end();
   });
 };
 
-export const generateTableExcelBuffer = async ({ title, dateWindow, columns, rows, summary }) => {
+export const generateTableExcelBuffer = async ({ title, dateWindow, columns = [], rows = [], summary = {} }) => {
   const settings = await getOrCreateGlobalSettings();
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = settings.clinicNameEn;
-  const sheet = workbook.addWorksheet(title.slice(0, 31).replace(/[*?:\\/[\]]/g, '-'));
+  workbook.creator = settings.clinicNameEn || 'Bethzatha Medium Clinic';
+  workbook.created = new Date();
 
-  sheet.addRow([settings.clinicNameEn]);
-  sheet.addRow([title]);
-  sheet.addRow([`Period: ${dateWindow?.startDate || 'All'} to ${dateWindow?.endDate || 'Present'}`]);
-  sheet.addRow([]);
-
-  const header = sheet.addRow(columns.map((c) => c.label));
-  header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  header.eachCell((cell) => {
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+  const sheet = workbook.addWorksheet(sanitizeSheetName(title, 'Operational Report'), {
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
 
-  columns.forEach((c, idx) => {
-    sheet.getColumn(idx + 1).width = c.width || 16;
+  const colDefs = columns.map((c) => ({
+    ...c,
+    numFmt: inferOperationalColFmt(c),
+    wrap: /(complaint|assessment|summary|interpretation|impression|address|notes)/i.test(String(c.key || '')),
+  }));
+
+  sheet.columns = colDefs.map((c) => ({ width: Math.max(12, Number(c.width) || 16) }));
+
+  addClinicExcelBanner(sheet, {
+    clinicName: settings.clinicNameEn || 'BETHZATHA MEDIUM CLINIC',
+    title: title || 'Operational Report',
+    subtitle: `Period: ${dateWindow?.startDate || 'All'} to ${dateWindow?.endDate || 'Present'} (${dateWindow?.timezone || settings.timezone || 'Africa/Addis_Ababa'})  |  Records: ${rows.length}  |  Generated: ${new Date().toLocaleString()}`,
+    colCount: colDefs.length,
+    workbook,
+    includeLogo: true,
   });
 
-  for (const r of rows) {
-    sheet.addRow(columns.map((c) => r[c.key] ?? ''));
+  const headerRow = sheet.addRow(colDefs.map((c) => c.label));
+  styleExcelHeaderAndFreeze(sheet, headerRow, colDefs.length, CLINIC_EXCEL_COLORS.navy);
+
+  rows.forEach((r, idx) => {
+    const vals = colDefs.map((c) => {
+      const v = r[c.key];
+      if (c.numFmt && v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) {
+        return Number(v);
+      }
+      return v ?? '';
+    });
+    const row = sheet.addRow(vals);
+    row.height = 19;
+    styleExcelDataRow(row, idx, colDefs);
+  });
+
+  // Auto-filter spans header row through last data row (no merged data rows)
+  sheet.autoFilter = {
+    from: { row: headerRow.number, column: 1 },
+    to: { row: Math.max(headerRow.number, headerRow.number + rows.length), column: Math.max(1, colDefs.length) },
+  };
+
+  const summaryEntries = Object.entries(summary || {});
+  if (summaryEntries.length > 0) {
+    sheet.addRow([]);
+    const sumHdr = sheet.addRow(['Report Summary Metric', 'Value']);
+    sumHdr.font = { bold: true, color: { argb: CLINIC_EXCEL_COLORS.white }, size: 9.5 };
+    [1, 2].forEach((c) => {
+      sumHdr.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CLINIC_EXCEL_COLORS.teal } };
+    });
+    summaryEntries.forEach(([k, v], i) => {
+      const sr = sheet.addRow([
+        k.replace(/([A-Z])/g, ' $1').replace(/^./, (s) => s.toUpperCase()).trim(),
+        typeof v === 'number' ? v : String(v ?? ''),
+      ]);
+      styleExcelDataRow(sr, i, [{}, typeof v === 'number' ? { numFmt: Number.isInteger(v) ? '#,##0' : '#,##0.00' } : {}]);
+      sr.getCell(1).font = { bold: true, size: 9.5, color: { argb: CLINIC_EXCEL_COLORS.text } };
+    });
   }
-
-  sheet.addRow([]);
-  sheet.addRow([
-    'Summary',
-    ...Object.entries(summary || {}).map(([k, v]) => `${k}: ${v}`),
-  ]);
 
   return Buffer.from(await workbook.xlsx.writeBuffer());
 };

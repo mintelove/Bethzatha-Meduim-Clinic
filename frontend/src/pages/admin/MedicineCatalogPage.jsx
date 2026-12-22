@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   Plus,
   Search,
@@ -1017,9 +1018,10 @@ export default function MedicineCatalogPage() {
         ) : (
           <div className="catalog-mobile-cards" style={{ paddingBottom: '4rem' }}>
             {loading ? (
-              <p style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>
-                {t('common.loading')}
-              </p>
+              <ClinicLoadingAnimation
+                variant="modal"
+                label="Loading medicines catalog"
+              />
             ) : medicines.length === 0 ? (
               <p style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>
                 No medicines match the current filters.
@@ -1698,9 +1700,10 @@ export default function MedicineCatalogPage() {
           </div>
 
           {batchesLoading ? (
-            <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '1.25rem' }}>
-              {t('common.loading')}
-            </p>
+            <ClinicLoadingAnimation
+              variant="inline"
+              label="Loading batch inventory"
+            />
           ) : batchesSubTab === 'BATCHES' ? (
             !isMobile ? (
               <GlassTable

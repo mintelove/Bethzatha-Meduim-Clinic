@@ -1,6 +1,14 @@
 import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
-import { getOfficialClinicLogoPath } from '../utils/clinicLogo.js';
+import {
+  CLINIC_PDF_COLORS,
+  attachPdfFooters,
+  drawClinicPdfHeader,
+  drawPdfInfoCard,
+  drawPdfSectionHeading,
+  drawPdfTable,
+  ensurePdfSpace,
+} from '../utils/exportDesignSystem.js';
 import Patient from '../models/Patient.js';
 import PatientVisit from '../models/PatientVisit.js';
 import VitalSign from '../models/VitalSign.js';
@@ -46,6 +54,11 @@ import { recordAuditLog } from './audit.service.js';
 import { getIO } from '../config/socket.js';
 import { dispatchNotification } from './notification.service.js';
 import { recordPatientTransfer, acknowledgeTransfersByVisit } from './transfer.service.js';
+import {
+  inferInterpretationMode,
+  getDefaultWholeTestInterpretationTemplates,
+  getDefaultParameterInterpretationTemplates,
+} from '../utils/labInterpretationDefaults.js';
 import {
   markLinkedAppointmentsCompleted,
   markLinkedAppointmentsInProgress,
@@ -1184,9 +1197,37 @@ export const getLabCatalog = async ({ includeInactive = false } = {}) => {
   }
 
   const tests = filteredTests.map((t) => {
+    const mode = inferInterpretationMode({ category: t.categoryId || null, test: t });
+    const rawWhole = t.wholeTestInterpretationTemplates || {};
+    const hasWhole =
+      rawWhole.normal ||
+      rawWhole.commonAbnormal ||
+      rawWhole.clinicalSignificance ||
+      rawWhole.limitations ||
+      (Array.isArray(rawWhole.samplePatterns) && rawWhole.samplePatterns.length > 0);
+    const wholeTestInterpretationTemplates = hasWhole
+      ? rawWhole
+      : getDefaultWholeTestInterpretationTemplates({ category: t.categoryId || null, test: t });
+    const parameterTemplates = (t.parameterTemplates || []).map((p) => {
+      const cur = p.interpretationTemplates || {};
+      const hasCur = Object.values(cur).some((v) => String(v || '').trim().length > 0);
+      return {
+        ...p,
+        interpretationTemplates: hasCur
+          ? cur
+          : getDefaultParameterInterpretationTemplates({ param: p, category: t.categoryId || null, test: t }),
+      };
+    });
+    const baseTest = {
+      ...t,
+      interpretationMode: mode,
+      wholeTestInterpretationTemplates,
+      parameterTemplates,
+    };
+
     if (!t.isPackage) {
       return {
-        ...t,
+        ...baseTest,
         individuallySelectable: t.individuallySelectable !== false,
         includedComponents: t.includedComponents || [],
         resolvedIncludedComponents: [],
@@ -1195,7 +1236,7 @@ export const getLabCatalog = async ({ includeInactive = false } = {}) => {
     }
     const resolved = resolvePackageComponents(t, childComponentMap);
     return {
-      ...t,
+      ...baseTest,
       individuallySelectable: t.individuallySelectable !== false,
       includedComponents: t.includedComponents || [],
       resolvedIncludedComponents: resolved,
@@ -1547,6 +1588,15 @@ export const createLabInvestigationRequest = async (payload, actor, reqMeta = {}
           entityType: 'Invoice',
           entityId: String(output.invoice._id),
           dedupeKey: `transfer-pay-lab:${output.invoice._id}`,
+          metadata: {
+            requiresPayment: true,
+            paymentLocked: true,
+            paymentAmount: Number(outstandingAmount),
+            currency: 'ETB',
+            invoiceId: String(output.invoice._id),
+            invoiceNumber: output.invoice.invoiceNumber,
+            reasonCode: 'INVESTIGATION_PAYMENT',
+          },
         })
       : Promise.resolve(null),
     dispatchNotification({
@@ -2351,6 +2401,16 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
       entityType: 'UltrasoundRequest',
       entityId: String(output.ultrasoundRequest._id),
       dedupeKey: `transfer-pay-us:${output.invoice._id}`,
+      metadata: {
+        requiresPayment: true,
+        paymentLocked: true,
+        paymentAmount: Number(outstandingAmount),
+        currency: 'ETB',
+        invoiceId: String(output.invoice._id),
+        invoiceNumber: output.invoice.invoiceNumber,
+        examinationType: output.ultrasoundRequest.examinationType,
+        reasonCode: 'ULTRASOUND_PAYMENT',
+      },
     }),
     dispatchNotification({
       recipientRole: ROLES.RECEPTIONIST,
@@ -2845,6 +2905,16 @@ export const createPrescription = async (payload, actor, reqMeta = {}) => {
       entityType: 'Invoice',
       entityId: String(output.invoice._id),
       dedupeKey: `transfer-rx-pay:${output.invoice._id}`,
+      metadata: {
+        requiresPayment: true,
+        paymentLocked: true,
+        paymentAmount: Number(rxAmount),
+        currency: 'ETB',
+        invoiceId: String(output.invoice._id),
+        invoiceNumber: output.invoice.invoiceNumber,
+        prescriptionNumber: output.prescription.prescriptionNumber,
+        reasonCode: 'PRESCRIPTION_PAYMENT',
+      },
     });
     await dispatchNotification({
       recipientRole: ROLES.RECEPTIONIST,
@@ -3006,6 +3076,15 @@ export const returnPatientToReceptionForPayment = async (visitId, payload = {}, 
     entityType: targetInvoice ? 'Invoice' : 'PatientVisit',
     entityId: String(targetInvoice ? targetInvoice._id : visit._id),
     dedupeKey: `transfer-opd-return:${targetInvoice?._id || visit._id}`,
+    metadata: {
+      requiresPayment: true,
+      paymentLocked: amountDue > 0,
+      paymentAmount: amountDue > 0 ? Number(amountDue.toFixed(2)) : null,
+      currency: 'ETB',
+      invoiceId: targetInvoice ? String(targetInvoice._id) : '',
+      invoiceNumber: targetInvoice?.invoiceNumber || '',
+      reasonCode: 'OPD_RETURN_PAYMENT',
+    },
   });
 
   const notification = await dispatchNotification({
@@ -3379,46 +3458,184 @@ export const generatePrescriptionPdfBuffer = async (prescriptionId) => {
     getOrCreateGlobalSettings(),
   ]);
 
+  const isExternal =
+    rx.prescriptionMethod === 'EXTERNAL_MANUAL' || rx.paymentStatus === 'EXTERNAL_PHARMACY';
+  const currency = settings.currency || 'ETB';
+  const rxTitle = isExternal
+    ? 'EXTERNAL / MANUAL MEDICAL PRESCRIPTION (Rx)'
+    : 'CLINIC PHARMACY PRESCRIPTION (Rx)';
+
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 45 });
+    const doc = new PDFDocument({
+      size: 'A4',
+      margin: 40,
+      bufferPages: true,
+      info: {
+        Title: `Prescription ${rx.prescriptionNumber || ''}`.trim(),
+        Author: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      },
+    });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.fontSize(17).fillColor('#0f172a').text(settings.clinicNameEn);
-    doc.fontSize(9.5).fillColor('#475569').text(`${settings.address} · Tel: ${settings.phone}`);
-    doc.moveDown(0.5);
-    doc.fontSize(13).fillColor('#0d9488').text(
-      rx.prescriptionMethod === 'EXTERNAL_MANUAL' || rx.paymentStatus === 'EXTERNAL_PHARMACY'
-        ? 'EXTERNAL / MANUAL MEDICAL PRESCRIPTION (Outside Pharmacy)'
-        : 'CLINIC PHARMACY PRESCRIPTION (Rx)'
-    );
-    doc.moveDown(0.4);
-    doc.fontSize(9.5).fillColor('#0f172a');
-    doc.text(`Prescription #: ${rx.prescriptionNumber}    Issued: ${new Date(rx.issuedAt).toLocaleString()}`);
-    doc.text(`Patient: ${rx.patientId?.fullName || ''} (${rx.patientId?.patientCode || ''})    Sex/Age: ${rx.patientId?.sex || ''} / ${rx.patientId?.ageYears ?? ''}`);
-    doc.text(`Visit #: ${rx.visitId?.visitNumber || ''}    Prescriber: ${rx.doctorId?.displayName || rx.doctorId?.username || ''}`);
-    if (rx.clinicalNotes) doc.text(`Notes: ${rx.clinicalNotes}`);
-    doc.moveDown(0.8);
-
-    items.forEach((it, idx) => {
-      doc.fontSize(10.5).fillColor('#0f172a').text(`${idx + 1}. ${it.medicineName} ${it.strength || ''}`);
-      doc
-        .fontSize(9)
-        .fillColor('#334155')
-        .text(
-          `   Dosage: ${it.dosage} | Frequency: ${it.frequency} | Duration: ${it.durationDays} days | Qty: ${it.quantity} | Route: ${it.route}`
-        );
-      if (it.instructions) {
-        doc.text(`   Instructions: ${it.instructions}`);
-      }
-      doc.moveDown(0.4);
+    drawClinicPdfHeader(doc, {
+      clinicName: settings.clinicNameEn || 'BETHZATHA MEDIUM CLINIC',
+      address: settings.address || '',
+      phone: settings.phone || '',
+      email: settings.email || '',
+      title: rxTitle,
+      subtitle: isExternal ? 'For dispensing at an external licensed pharmacy' : 'Authorized clinic pharmacy dispensing order',
+      metaRight: [
+        `Rx #: ${rx.prescriptionNumber || '—'}`,
+        `Issued: ${rx.issuedAt ? new Date(rx.issuedAt).toLocaleString() : '—'}`,
+        `Status: ${rx.dispenseStatus || 'PENDING'}`,
+        `Payment: ${rx.paymentStatus || '—'}`,
+      ],
     });
 
-    doc.moveDown(1.2);
-    doc.fontSize(8.5).fillColor('#64748b').text(`Dispense Status: ${rx.dispenseStatus} | Payment Status: ${rx.paymentStatus}`);
-    doc.text(`${settings.clinicNameEn} — Verified Electronic Prescription`);
+    drawPdfInfoCard(
+      doc,
+      [
+        ['Patient Name', rx.patientId?.fullName || '—'],
+        ['Patient ID', rx.patientId?.patientCode || '—'],
+        ['Sex / Age', `${rx.patientId?.sex || '—'} / ${rx.patientId?.ageYears ?? '—'}`],
+        ['Phone', rx.patientId?.phone || '—'],
+        ['Visit #', rx.visitId?.visitNumber || '—'],
+        ['Prescribing Doctor', rx.doctorId?.displayName || rx.doctorId?.username || '—'],
+      ],
+      { columns: 2, bg: CLINIC_PDF_COLORS.softBlue }
+    );
+
+    if (rx.clinicalNotes && String(rx.clinicalNotes).trim()) {
+      drawPdfSectionHeading(doc, 'Clinical Notes', { accent: CLINIC_PDF_COLORS.teal, compact: true });
+      doc
+        .font('Helvetica')
+        .fontSize(8.8)
+        .fillColor(CLINIC_PDF_COLORS.textSecondary)
+        .text(String(rx.clinicalNotes).trim(), doc.page.margins.left, doc.y, {
+          width: doc.page.width - doc.page.margins.left - doc.page.margins.right,
+        });
+      doc.moveDown(0.5);
+    }
+
+    drawPdfSectionHeading(doc, `Prescribed Medications (${items.length})`, {
+      accent: isExternal ? CLINIC_PDF_COLORS.amber : CLINIC_PDF_COLORS.navy,
+      compact: true,
+    });
+
+    const tableRows = items.map((it, idx) => ({
+      idx: String(idx + 1),
+      medicine: `${it.medicineName || 'Medicine'}${it.strength ? ` ${it.strength}` : ''}`,
+      dosage: it.dosage || '—',
+      frequency: it.frequency || '—',
+      duration: it.durationDays ? `${it.durationDays} day(s)` : '—',
+      route: it.route || '—',
+      qty: String(it.quantity ?? 1),
+      instructions: it.instructions ? String(it.instructions).trim() : '',
+      unitPrice: Number(it.unitPriceSnapshot || it.unitPrice || 0),
+      lineTotal: Number(it.lineTotal || (Number(it.unitPriceSnapshot || it.unitPrice || 0) * Number(it.quantity || 1))),
+    }));
+
+    drawPdfTable(doc, {
+      columns: [
+        { key: 'idx', label: '#', flex: 0.4, align: 'center' },
+        { key: 'medicine', label: 'Medicine & Strength', flex: 2.5, bold: true },
+        { key: 'dosage', label: 'Dosage', flex: 1.0 },
+        { key: 'frequency', label: 'Frequency', flex: 1.1 },
+        { key: 'duration', label: 'Duration', flex: 0.9 },
+        { key: 'route', label: 'Route', flex: 0.9 },
+        { key: 'qty', label: 'Qty', flex: 0.55, align: 'right', bold: true },
+      ],
+      rows: tableRows,
+      headerBg: isExternal ? CLINIC_PDF_COLORS.amber : CLINIC_PDF_COLORS.navy,
+      fontSize: 8.2,
+      emptyMessage: 'No medications listed on this prescription.',
+      subRowRenderer: (row, yPos, { left, usableW, bottomLimit }) => {
+        if (!row.instructions) return yPos;
+        doc.font('Helvetica-Oblique').fontSize(7.6);
+        const h = doc.heightOfString(`Instructions: ${row.instructions}`, { width: usableW - 24 });
+        const boxH = Math.max(14, Math.ceil(h) + 5);
+        let y = yPos;
+        if (y + boxH > bottomLimit) {
+          doc.addPage();
+          y = doc.page.margins.top;
+        }
+        doc.rect(left, y, usableW, boxH).fill(CLINIC_PDF_COLORS.softTeal);
+        doc
+          .moveTo(left, y + boxH)
+          .lineTo(left + usableW, y + boxH)
+          .lineWidth(0.4)
+          .strokeColor(CLINIC_PDF_COLORS.borderLight)
+          .stroke();
+        doc
+          .font('Helvetica-Oblique')
+          .fontSize(7.6)
+          .fillColor(CLINIC_PDF_COLORS.textSecondary)
+          .text(`Instructions: ${row.instructions}`, left + 16, y + 3, {
+            width: usableW - 24,
+          });
+        return y + boxH;
+      },
+    });
+
+    const totalEstimate = Number(
+      rx.totalAmount ?? tableRows.reduce((s, r) => s + (Number.isFinite(r.lineTotal) ? r.lineTotal : 0), 0)
+    );
+    if (!isExternal && totalEstimate > 0) {
+      ensurePdfSpace(doc, 32);
+      const boxW = 210;
+      const boxX = doc.page.width - doc.page.margins.right - boxW;
+      const boxY = doc.y;
+      doc.roundedRect(boxX, boxY, boxW, 24, 4).fillAndStroke(CLINIC_PDF_COLORS.emeraldBg, CLINIC_PDF_COLORS.emerald);
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8.8)
+        .fillColor(CLINIC_PDF_COLORS.navy)
+        .text('Total Estimate:', boxX + 8, boxY + 7, { width: 90 });
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(9.5)
+        .fillColor(CLINIC_PDF_COLORS.emerald)
+        .text(
+          `${totalEstimate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+          boxX + 94,
+          boxY + 6.5,
+          { width: boxW - 102, align: 'right' }
+        );
+      doc.y = boxY + 34;
+    }
+
+    ensurePdfSpace(doc, 60);
+    const sigY = doc.y + 18;
+    const left = doc.page.margins.left;
+    const right = doc.page.width - doc.page.margins.right;
+    doc.moveTo(left, sigY).lineTo(left + 190, sigY).lineWidth(0.6).strokeColor(CLINIC_PDF_COLORS.border).stroke();
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8.2)
+      .fillColor(CLINIC_PDF_COLORS.navy)
+      .text(rx.doctorId?.displayName || rx.doctorId?.username || 'Prescribing Clinician', left, sigY + 4, {
+        width: 190,
+      });
+    doc
+      .font('Helvetica')
+      .fontSize(7.4)
+      .fillColor(CLINIC_PDF_COLORS.muted)
+      .text('Prescriber Signature & Stamp', left, sigY + 15, { width: 190 });
+
+    doc.moveTo(right - 190, sigY).lineTo(right, sigY).lineWidth(0.6).strokeColor(CLINIC_PDF_COLORS.border).stroke();
+    doc
+      .font('Helvetica')
+      .fontSize(7.4)
+      .fillColor(CLINIC_PDF_COLORS.muted)
+      .text('Dispensed By (Signature & Date)', right - 190, sigY + 4, { width: 190, align: 'right' });
+
+    attachPdfFooters(doc, {
+      clinicName: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      showConfidential: true,
+    });
     doc.end();
   });
 };
@@ -3946,127 +4163,210 @@ export const generateUltrasoundPdfBuffer = async (reportId) => {
   ]);
 
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 42 });
+    const doc = new PDFDocument({
+      size: 'A4',
+      margin: 40,
+      bufferPages: true,
+      info: {
+        Title: `Ultrasound Report ${report.reportNumber || ''}`.trim(),
+        Author: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      },
+    });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    const logoPath = getOfficialClinicLogoPath();
-    if (logoPath) {
-      doc.image(logoPath, 40, doc.y, { fit: [62, 44] });
-      doc.moveDown(2.8);
-    }
-    doc.fontSize(17).fillColor('#0f172a').text(settings.clinicNameEn || 'Bethzatha Medium Clinic');
-    doc.fontSize(9.5).fillColor('#475569').text(
-      [settings.address, settings.phone ? `Tel: ${settings.phone}` : '', settings.email]
-        .filter(Boolean)
-        .join(' · ')
-    );
-    doc.moveDown(0.5);
-    doc
-      .fontSize(13.5)
-      .fillColor('#0284c7')
-      .text(report.reportTitle || 'OPD ULTRASOUND EXAMINATION REPORT');
-    doc.moveDown(0.45);
+    const left = doc.page.margins.left;
+    const usableW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
 
-    doc.fontSize(9.5).fillColor('#0f172a');
-    doc.text(
-      `Report #: ${report.reportNumber}    Exam Date: ${new Date(
-        report.examinationDate || report.createdAt
-      ).toLocaleString()}    Status: ${report.reportStatus} (v${report.version || 1})`
-    );
-    doc.text(
-      `Patient: ${report.patientId?.fullName || ''} (${report.patientId?.patientCode || ''})    Sex/Age: ${
-        report.patientId?.sex || ''
-      } / ${report.patientId?.ageYears ?? ''}`
-    );
-    doc.text(
-      `Visit #: ${report.visitId?.visitNumber || ''}    Performing OPD Doctor: ${
-        report.doctorId?.displayName || report.doctorId?.username || ''
-      }`
-    );
-    doc.moveDown(0.55);
+    drawClinicPdfHeader(doc, {
+      clinicName: settings.clinicNameEn || 'BETHZATHA MEDIUM CLINIC',
+      address: settings.address || '',
+      phone: settings.phone || '',
+      email: settings.email || '',
+      title: report.reportTitle || 'OPD ULTRASOUND EXAMINATION REPORT',
+      subtitle: report.examinationType || 'Diagnostic Imaging Report',
+      metaRight: [
+        `Report #: ${report.reportNumber || '—'}`,
+        `Exam Date: ${new Date(report.examinationDate || report.createdAt).toLocaleString()}`,
+        `Status: ${report.reportStatus || 'DRAFT'} (v${report.version || 1})`,
+      ],
+    });
 
-    doc.fontSize(11).fillColor('#0f172a').text(`Examination Type: ${report.examinationType}`);
-    doc.moveDown(0.3);
-    if (report.clinicalIndication) {
-      doc.fontSize(9.5).fillColor('#334155').text(`Clinical Indication: ${report.clinicalIndication}`);
+    drawPdfInfoCard(
+      doc,
+      [
+        ['Patient Name', report.patientId?.fullName || '—'],
+        ['Patient ID', report.patientId?.patientCode || '—'],
+        ['Sex / Age', `${report.patientId?.sex || '—'} / ${report.patientId?.ageYears ?? '—'}`],
+        ['Visit #', report.visitId?.visitNumber || '—'],
+        ['Examination Type', report.examinationType || '—'],
+        ['Performing Doctor', report.doctorId?.displayName || report.doctorId?.username || '—'],
+      ],
+      { columns: 2, bg: CLINIC_PDF_COLORS.softBlue }
+    );
+
+    if (report.clinicalIndication || report.technique) {
+      drawPdfSectionHeading(doc, 'Study Details', { accent: CLINIC_PDF_COLORS.teal, compact: true });
+      if (report.clinicalIndication) {
+        ensurePdfSpace(doc, 26);
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(8.5)
+          .fillColor(CLINIC_PDF_COLORS.navy)
+          .text('Clinical Indication: ', left, doc.y, { continued: true, width: usableW })
+          .font('Helvetica')
+          .fillColor(CLINIC_PDF_COLORS.textSecondary)
+          .text(String(report.clinicalIndication).trim());
+        doc.moveDown(0.25);
+      }
+      if (report.technique) {
+        ensurePdfSpace(doc, 26);
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(8.5)
+          .fillColor(CLINIC_PDF_COLORS.navy)
+          .text('Examination Technique: ', left, doc.y, { continued: true, width: usableW })
+          .font('Helvetica')
+          .fillColor(CLINIC_PDF_COLORS.textSecondary)
+          .text(String(report.technique).trim());
+        doc.moveDown(0.25);
+      }
       doc.moveDown(0.35);
     }
-    if (report.technique) {
-      doc.fontSize(9.5).fillColor('#334155').text(`Examination Technique: ${report.technique}`);
-      doc.moveDown(0.45);
-    }
 
-    doc.fontSize(10.5).fillColor('#0f172a').text('Sonographic Findings');
-    doc.moveDown(0.2);
+    drawPdfSectionHeading(doc, 'Sonographic Findings', { accent: CLINIC_PDF_COLORS.navy, compact: true });
     const structured = Array.isArray(report.structuredFindings) ? report.structuredFindings : [];
     const filledSections = structured.filter((s) => s.value && String(s.value).trim());
     if (filledSections.length > 0) {
       filledSections.forEach((sec) => {
-        doc.fontSize(9.5).fillColor('#0369a1').text(`${sec.title}:`);
-        doc.fontSize(9.5).fillColor('#1e293b').text(String(sec.value).trim(), { indent: 10 });
-        doc.moveDown(0.25);
+        const textVal = String(sec.value).trim();
+        doc.font('Helvetica').fontSize(8.8);
+        const h = doc.heightOfString(textVal, { width: usableW - 18 });
+        ensurePdfSpace(doc, h + 28);
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(8.8)
+          .fillColor(CLINIC_PDF_COLORS.tealDark)
+          .text(sec.title, left + 4, doc.y, { width: usableW - 8 });
+        doc
+          .font('Helvetica')
+          .fontSize(8.6)
+          .fillColor(CLINIC_PDF_COLORS.text)
+          .text(textVal, left + 12, doc.y + 1, { width: usableW - 18 });
+        doc.moveDown(0.38);
       });
     }
     if (report.findings && filledSections.length === 0) {
-      doc.fontSize(9.5).fillColor('#1e293b').text(report.findings);
-      doc.moveDown(0.4);
+      doc.font('Helvetica').fontSize(8.8).fillColor(CLINIC_PDF_COLORS.text).text(String(report.findings).trim(), left + 4, doc.y, { width: usableW - 8 });
+      doc.moveDown(0.45);
     } else if (report.findings && filledSections.length > 0) {
       const compiled = filledSections.map((s) => `${s.title}: ${String(s.value).trim()}`).join('\n');
-      if (report.findings.trim() !== compiled.trim()) {
-        doc.fontSize(9.5).fillColor('#0369a1').text('Additional Notes:');
-        doc.fontSize(9.5).fillColor('#1e293b').text(report.findings.trim(), { indent: 10 });
-        doc.moveDown(0.3);
+      if (String(report.findings).trim() !== compiled.trim()) {
+        doc.font('Helvetica-Bold').fontSize(8.8).fillColor(CLINIC_PDF_COLORS.tealDark).text('Additional Notes', left + 4, doc.y);
+        doc.font('Helvetica').fontSize(8.6).fillColor(CLINIC_PDF_COLORS.text).text(String(report.findings).trim(), left + 12, doc.y + 1, { width: usableW - 18 });
+        doc.moveDown(0.4);
       }
     } else if (filledSections.length === 0) {
-      doc.fontSize(9.5).fillColor('#64748b').text('No findings recorded.');
-      doc.moveDown(0.4);
+      doc.font('Helvetica-Oblique').fontSize(8.6).fillColor(CLINIC_PDF_COLORS.muted).text('No sonographic findings recorded.', left + 4, doc.y);
+      doc.moveDown(0.45);
     }
 
     const meas = (Array.isArray(report.measurements) ? report.measurements : []).filter(
       (m) => m.value && String(m.value).trim()
     );
     if (meas.length > 0) {
-      doc.moveDown(0.25);
-      doc.fontSize(10.5).fillColor('#0f172a').text('Key Measurements');
-      doc.moveDown(0.15);
-      meas.forEach((m) => {
-        doc
-          .fontSize(9.2)
-          .fillColor('#1e293b')
-          .text(
-            `• ${m.label}: ${m.value}${m.unit ? ` ${m.unit}` : ''}${
-              m.referenceNote ? ` (${m.referenceNote})` : ''
-            }`
-          );
+      drawPdfSectionHeading(doc, 'Key Measurements', { accent: CLINIC_PDF_COLORS.teal, compact: true });
+      drawPdfTable(doc, {
+        columns: [
+          { key: 'label', label: 'Parameter / Structure', flex: 2.2, bold: true },
+          { key: 'value', label: 'Measured Value', flex: 1.0, align: 'right', bold: true },
+          { key: 'unit', label: 'Unit', flex: 0.7 },
+          { key: 'referenceNote', label: 'Reference Note', flex: 1.8 },
+        ],
+        rows: meas.map((m) => ({
+          label: m.label || '—',
+          value: String(m.value),
+          unit: m.unit || '—',
+          referenceNote: m.referenceNote || '—',
+        })),
+        headerBg: CLINIC_PDF_COLORS.tealDark,
+        fontSize: 8.2,
       });
+    }
+
+    // Highlighted Impression / Conclusion card
+    const impText = String(report.impression || 'Pending clinician impression.').trim();
+    doc.font('Helvetica-Bold').fontSize(9);
+    const impH = Math.max(30, Math.ceil(doc.heightOfString(impText, { width: usableW - 24 })) + 28);
+    ensurePdfSpace(doc, impH + 16);
+    const impY = doc.y;
+    doc.roundedRect(left, impY, usableW, impH, 5).fillAndStroke(CLINIC_PDF_COLORS.softTeal, CLINIC_PDF_COLORS.teal);
+    doc.rect(left, impY + 6, 4, impH - 12).fill(CLINIC_PDF_COLORS.teal);
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8.2)
+      .fillColor(CLINIC_PDF_COLORS.tealDark)
+      .text('IMPRESSION / CONCLUSION', left + 12, impY + 7, { width: usableW - 24 });
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(9.2)
+      .fillColor(CLINIC_PDF_COLORS.navy)
+      .text(impText, left + 12, impY + 20, { width: usableW - 24 });
+    doc.y = impY + impH + 10;
+
+    if (report.recommendations && String(report.recommendations).trim()) {
+      drawPdfSectionHeading(doc, 'Recommendations / Follow-Up', { accent: CLINIC_PDF_COLORS.emerald, compact: true });
+      doc
+        .font('Helvetica')
+        .fontSize(8.8)
+        .fillColor(CLINIC_PDF_COLORS.textSecondary)
+        .text(String(report.recommendations).trim(), left + 4, doc.y, { width: usableW - 8 });
+      doc.moveDown(0.5);
+    }
+
+    if (report.limitations && String(report.limitations).trim()) {
+      ensurePdfSpace(doc, 30);
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8.2)
+        .fillColor(CLINIC_PDF_COLORS.amber)
+        .text('Limitations: ', left + 4, doc.y, { continued: true, width: usableW - 8 })
+        .font('Helvetica')
+        .fillColor(CLINIC_PDF_COLORS.textSecondary)
+        .text(String(report.limitations).trim());
       doc.moveDown(0.45);
     }
 
-    doc.fontSize(10.5).fillColor('#0f172a').text('Impression / Conclusion');
-    doc.fontSize(9.5).fillColor('#1e293b').text(report.impression || 'Pending');
-    doc.moveDown(0.5);
+    ensurePdfSpace(doc, 62);
+    const sigY = doc.y + 18;
+    doc.moveTo(left, sigY).lineTo(left + 210, sigY).lineWidth(0.6).strokeColor(CLINIC_PDF_COLORS.border).stroke();
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8.5)
+      .fillColor(CLINIC_PDF_COLORS.navy)
+      .text(report.doctorId?.displayName || report.doctorId?.username || 'OPD Doctor', left, sigY + 4, {
+        width: 210,
+      });
+    doc
+      .font('Helvetica')
+      .fontSize(7.4)
+      .fillColor(CLINIC_PDF_COLORS.muted)
+      .text('Reporting Physician / Sonographer Signature', left, sigY + 15, { width: 210 });
 
-    if (report.recommendations) {
-      doc.fontSize(10.5).fillColor('#0f172a').text('Recommendations');
-      doc.fontSize(9.5).fillColor('#1e293b').text(report.recommendations);
-      doc.moveDown(0.55);
+    if (settings.labReportFooterNote) {
+      doc
+        .font('Helvetica-Oblique')
+        .fontSize(7.4)
+        .fillColor(CLINIC_PDF_COLORS.muted)
+        .text(settings.labReportFooterNote, left + 230, sigY + 4, { width: usableW - 230, align: 'right' });
     }
 
-    doc.moveDown(0.9);
-    doc
-      .fontSize(9)
-      .fillColor('#0f172a')
-      .text(
-        `Reporting Doctor: ${report.doctorId?.displayName || report.doctorId?.username || 'OPD Doctor'}    Signature: ______________________`
-      );
-    doc.moveDown(0.3);
-    doc
-      .fontSize(8.5)
-      .fillColor('#64748b')
-      .text(settings.labReportFooterNote || `${settings.clinicNameEn} — Verified Ultrasound Report`);
+    attachPdfFooters(doc, {
+      clinicName: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      showConfidential: true,
+    });
     doc.end();
   });
 };

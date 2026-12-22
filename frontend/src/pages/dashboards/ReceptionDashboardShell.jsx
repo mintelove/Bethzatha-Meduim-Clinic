@@ -10,8 +10,10 @@ import {
   Pill,
   ShoppingBag,
   CalendarClock,
+  ShieldCheck,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
+import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
 import { GlassNotification } from '../../components/glass';
 import ReceptionDashboardPage from '../reception/ReceptionDashboardPage';
 import PatientRegistrationPage from '../reception/PatientRegistrationPage';
@@ -27,8 +29,22 @@ import RolePatientDetailPage from '../common/RolePatientDetailPage';
 
 export default function ReceptionDashboardShell() {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdminAccount = ['SYSTEM_ADMIN', 'DEVELOPER'].includes(user?.role);
+  const adminHomePath = ROLE_HOME_PATHS[user?.role] || '/admin';
 
   const navItems = [
+    ...(isAdminAccount
+      ? [
+          {
+            group: 'Switch Workspace',
+            to: adminHomePath,
+            label: t('nav.backToAdmin', { defaultValue: 'Back to Admin' }),
+            icon: ShieldCheck,
+            end: true,
+          },
+        ]
+      : []),
     { group: 'Overview', to: '/reception', label: t('nav.overview'), icon: LayoutDashboard, end: true },
     { group: 'Patient Front Desk', to: '/reception/register', label: t('nav.patientRegistration'), icon: UserPlus },
     { group: 'Patient Front Desk', to: '/reception/patients', label: t('nav.patientSearch'), icon: Search },

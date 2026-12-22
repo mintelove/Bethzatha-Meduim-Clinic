@@ -11,6 +11,11 @@ export const authService = {
     return res.data.data;
   },
 
+  async changeUsername(payload) {
+    const res = await api.post('/auth/change-username', payload);
+    return res.data.data;
+  },
+
   async refresh() {
     const res = await api.post('/auth/refresh');
     return res.data.data;

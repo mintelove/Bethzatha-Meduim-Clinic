@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   ArrowLeft,
   ScanLine,
@@ -1224,9 +1225,14 @@ export default function OpdUltrasoundPage() {
                   <strong>{activeVisitObj?.visitNumber || '—'}</strong> · Performing Doctor:{' '}
                   <strong>{currentUser?.displayName || currentUser?.username || 'OPD Doctor'}</strong>
                 </p>
+              ) : loading ? (
+                <ClinicLoadingAnimation
+                  variant="inline"
+                  label="Loading patient context"
+                />
               ) : (
                 <p style={{ fontSize: '0.82rem', color: 'var(--status-warning)', marginTop: '0.2rem' }}>
-                  {loading ? 'Loading patient context...' : 'Select a patient above to perform and document an ultrasound examination.'}
+                  Select a patient above to perform and document an ultrasound examination.
                 </p>
               )}
               {form.templateNameSnapshot && (

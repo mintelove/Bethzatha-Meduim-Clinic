@@ -45,7 +45,8 @@
     "SYSTEM_ADMIN": "የሥርዓት አስተዳዳሪ",
     "OPD_DOCTOR": "የተመላላሽ ሕክምና ሐኪም",
     "LABORATORY": "ላቦራቶሪ እና ራዲዮሎጂ",
-    "RECEPTIONIST": "መቀበያ እና ገንዘብ ተቀባይ"
+    "RECEPTIONIST": "መቀበያ እና ገንዘብ ተቀባይ",
+    "DEVELOPER": "የሥርዓት ገንቢ"
   },
   "auth": {
     "welcomeTitle": "እንኳን ደህና መጡ",
@@ -158,8 +159,12 @@
       "labWorkstationSubtitle": "ብቁ የላቦራቶሪ ባለሙያዎች በዘመናዊ የደም መመርመሪያ መሣሪያዎች ሲሰሩ።",
       "digitalMicroscopyTitle": "ዲጂታል ማይክሮስኮፒ እና የደም ምስል ትንተና",
       "digitalMicroscopySubtitle": "ከከፍተኛ ጥራት ስክሪን ጋር የተገናኘ ዘመናዊ የኦፕቲካል ማይክሮስኮፕ ምርመራ።",
+      "centrifugeTitle": "ሴንትሪፊውጅ እና የደም ናሙና ዝግጅት",
+      "centrifugeSubtitle": "ለትክክለኛ የናሙና ዝግጅት የሚያገለግሉ ፈጣን የላቦራቶሪ ሴንትሪፊውጅ መሣሪያዎች።",
       "ultrasoundTitle": "የአልትራሳውንድ ምርመራ አገልግሎት",
       "ultrasoundSubtitle": "ከተመላላሽ ሕክምና ጋር በቀጥታ የተገናኘ የምስል ምርመራ።",
+      "imagingSuiteTitle": "ዘመናዊ የምስል እና የክትትል ክፍል",
+      "imagingSuiteSubtitle": "ትክክለኛ ምርመራን የሚደግፉ የአልትራሳውንድ እና ዲጂታል መቆጣጠሪያ መሣሪያዎች።",
       "nursingCareTitle": "ታካሚን ያስቀደመ የነርሲንግ እንክብካቤ",
       "nursingCareSubtitle": "ተከታታይ የሕይወት ምልክቶች ክትትል እና ትኩረት የተሰጠው እንክብካቤ።"
     }
@@ -188,7 +193,9 @@
     "sampleCollection": "ናሙና መሰብሰብ",
     "resultEntry": "ውጤት ማስገቢያ",
     "labReports": "የላቦራቶሪ ሪፖርቶች",
-    "previousLabResults": "ቀዳሚ የላብራቶሪ ውጤቶች"
+    "previousLabResults": "ቀዳሚ የላብራቶሪ ውጤቶች",
+    "accountSettings": "የመለያ ቅንብሮች",
+    "backToAdmin": "ወደ አስተዳዳሪ ተመለስ"
   },
   "reception": {
     "todayRegistered": "ዛሬ የተመዘገቡ ታካሚዎች",

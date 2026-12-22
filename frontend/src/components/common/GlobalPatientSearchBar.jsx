@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import { ClinicLoadingAnimation } from './ClinicLoadingAnimation';
 import {
   Search,
   X,
@@ -204,7 +205,7 @@ export default function GlobalPatientSearchBar({
     if (loading) {
       return (
         <div className="global-patient-search__state">
-          <Loader2 size={15} className="spin" /> Searching clinic patients...
+          <ClinicLoadingAnimation variant="sm" label="Searching clinic patients" />
         </div>
       );
     }

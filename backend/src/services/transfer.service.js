@@ -1,11 +1,101 @@
+import mongoose from 'mongoose';
 import PatientTransferEvent from '../models/PatientTransferEvent.js';
+import Invoice from '../models/Invoice.js';
+import UltrasoundRequest from '../models/UltrasoundRequest.js';
 import { ROLES } from '../config/constants.js';
 import { getIO } from '../config/socket.js';
 import { ApiError } from '../utils/ApiError.js';
+import { buildTransferPaymentContext } from '../utils/transferHighlight.js';
+
+const isValidObjectId = (val) =>
+  Boolean(val && mongoose.Types.ObjectId.isValid(String(val)) && /^[a-f\d]{24}$/i.test(String(val)));
+
+const enrichTransfersWithPaymentContext = async (transfers = []) => {
+  if (!Array.isArray(transfers) || transfers.length === 0) return [];
+
+  const directInvoiceIds = new Set();
+  const usReqIds = new Set();
+
+  for (const tr of transfers) {
+    const metaInvId = tr?.metadata?.invoiceId;
+    if (isValidObjectId(metaInvId)) directInvoiceIds.add(String(metaInvId));
+    if (tr?.entityType === 'Invoice' && isValidObjectId(tr?.entityId)) {
+      directInvoiceIds.add(String(tr.entityId));
+    }
+    if (tr?.entityType === 'UltrasoundRequest' && isValidObjectId(tr?.entityId)) {
+      usReqIds.add(String(tr.entityId));
+    }
+  }
+
+  const usById = new Map();
+  if (usReqIds.size > 0) {
+    const usRows = await UltrasoundRequest.find({ _id: { $in: [...usReqIds] } })
+      .select('_id invoiceId feeAmount examinationType requestNumber')
+      .lean();
+    for (const row of usRows) {
+      usById.set(String(row._id), row);
+      if (isValidObjectId(row.invoiceId)) directInvoiceIds.add(String(row.invoiceId));
+    }
+  }
+
+  const invById = new Map();
+  if (directInvoiceIds.size > 0) {
+    const invRows = await Invoice.find({ _id: { $in: [...directInvoiceIds] } })
+      .select('_id invoiceNumber invoiceCategory totalAmount paidAmount balanceAmount status')
+      .lean();
+    for (const inv of invRows) invById.set(String(inv._id), inv);
+  }
+
+  return transfers.map((tr) => {
+    let inv = null;
+    if (isValidObjectId(tr?.metadata?.invoiceId)) {
+      inv = invById.get(String(tr.metadata.invoiceId)) || null;
+    }
+    if (!inv && tr?.entityType === 'Invoice' && isValidObjectId(tr?.entityId)) {
+      inv = invById.get(String(tr.entityId)) || null;
+    }
+    if (!inv && tr?.entityType === 'UltrasoundRequest' && isValidObjectId(tr?.entityId)) {
+      const us = usById.get(String(tr.entityId));
+      if (us?.invoiceId) inv = invById.get(String(us.invoiceId)) || null;
+    }
+    const ctx = buildTransferPaymentContext(tr, inv);
+    return {
+      ...tr,
+      ...ctx,
+    };
+  });
+};
+
+export const findAuthoritativePaymentTransferForInvoice = async (invoice, session = null) => {
+  if (!invoice?._id) return null;
+  const invIdStr = String(invoice._id);
+  const orClauses = [
+    { entityType: 'Invoice', entityId: invIdStr },
+    { 'metadata.invoiceId': invIdStr },
+  ];
+
+  if (invoice.invoiceCategory === 'ULTRASOUND') {
+    const usQuery = UltrasoundRequest.findOne({ invoiceId: invoice._id }).select('_id');
+    if (session) usQuery.session(session);
+    const usDoc = await usQuery.lean();
+    if (usDoc?._id) {
+      orClauses.push({ entityType: 'UltrasoundRequest', entityId: String(usDoc._id) });
+    }
+  }
+
+  const q = PatientTransferEvent.findOne({
+    toRole: ROLES.RECEPTIONIST,
+    $or: orClauses,
+  })
+    .sort({ transferredAt: -1 })
+    .populate('fromUserId', 'username displayName role');
+  if (session) q.session(session);
+  return q.lean();
+};
 
 const buildScopedFilter = (user, department = 'ALL') => {
   if (!user) return { _id: null };
-  if (user.role === ROLES.SYSTEM_ADMIN) {
+  if ([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(user.role)) {
     return department && department !== 'ALL' ? { toDepartment: department } : {};
   }
   if (user.role === ROLES.OPD_DOCTOR) {
@@ -108,8 +198,13 @@ export const recordPatientTransfer = async (
     .populate('toUserId', 'username displayName')
     .lean();
 
-  emitTransferSocket('transfer:arrived', populated || created.toObject());
-  return populated || created.toObject();
+  const rawDoc = populated || created.toObject();
+  const [enriched] = session
+    ? [{ ...rawDoc, ...buildTransferPaymentContext(rawDoc, null) }]
+    : await enrichTransfersWithPaymentContext([rawDoc]);
+
+  emitTransferSocket('transfer:arrived', enriched || rawDoc);
+  return enriched || rawDoc;
 };
 
 export const listIncomingTransfers = async ({
@@ -120,7 +215,7 @@ export const listIncomingTransfers = async ({
   const baseFilter = buildScopedFilter(user, department);
   const safeLimit = Math.min(Math.max(Number(limit) || 25, 1), 60);
 
-  const [newArrivals, recentMovements, unacknowledgedCount] = await Promise.all([
+  const [rawNewArrivals, rawRecentMovements, unacknowledgedCount] = await Promise.all([
     PatientTransferEvent.find({ ...baseFilter, isNewArrival: true })
       .sort({ transferredAt: -1 })
       .limit(safeLimit)
@@ -140,11 +235,34 @@ export const listIncomingTransfers = async ({
     PatientTransferEvent.countDocuments({ ...baseFilter, isNewArrival: true }),
   ]);
 
+  const [newArrivals, recentMovements] = await Promise.all([
+    enrichTransfersWithPaymentContext(rawNewArrivals),
+    enrichTransfersWithPaymentContext(rawRecentMovements),
+  ]);
+
   return {
     newArrivals,
     recentMovements,
     unacknowledgedCount,
   };
+};
+
+export const getLatestTransferForVisit = async (visitId, user) => {
+  if (!isValidObjectId(visitId) || !user) return null;
+  const scopeFilter = buildScopedFilter(user);
+  const doc = await PatientTransferEvent.findOne({
+    ...scopeFilter,
+    visitId,
+  })
+    .sort({ isNewArrival: -1, transferredAt: -1 })
+    .populate('patientId', 'patientCode fullName sex ageYears phone')
+    .populate('visitId', 'visitNumber tokenNumber status priority createdAt')
+    .populate('fromUserId', 'username displayName')
+    .populate('toUserId', 'username displayName')
+    .lean();
+  if (!doc) return null;
+  const [enriched] = await enrichTransfersWithPaymentContext([doc]);
+  return enriched || doc;
 };
 
 export const acknowledgeTransfer = async (transferId, actor) => {
@@ -153,7 +271,7 @@ export const acknowledgeTransfer = async (transferId, actor) => {
     throw new ApiError(404, 'TRANSFER_NOT_FOUND', 'Transfer event not found.');
   }
 
-  const isAdmin = actor.role === ROLES.SYSTEM_ADMIN;
+  const isAdmin = [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actor.role);
   const matchesRole = doc.toRole === actor.role;
   const matchesUser =
     !doc.toUserId || String(doc.toUserId) === String(actor._id);

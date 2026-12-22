@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   FileCheck2,
   FlaskConical,
@@ -9,6 +9,7 @@ import {
   History,
   UserCheck,
 } from 'lucide-react';
+import { ClinicLoadingAnimation } from '../common/ClinicLoadingAnimation';
 import {
   GlassModal,
   GlassCard,
@@ -18,6 +19,11 @@ import {
 import { labService } from '../../services/lab.service';
 import { getLabFlagMeta } from '../../utils/labFlags';
 import { formatCalendarDate } from '../../utils/visitStatus';
+import {
+  CLINICAL_INTERPRETATION_DISCLAIMER,
+  inferInterpretationMode,
+} from '../../utils/labInterpretationDefaults';
+import StructuredInterpretationCard from './StructuredInterpretationCard';
 
 export default function LabReportPreviewModal({ isOpen, requestId, onClose }) {
   const [details, setDetails] = useState(null);
@@ -113,9 +119,10 @@ export default function LabReportPreviewModal({ isOpen, requestId, onClose }) {
       }
     >
       {loading && (
-        <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-          Loading finalized diagnostic report...
-        </div>
+        <ClinicLoadingAnimation
+          variant="modal"
+          label="Loading finalized diagnostic report"
+        />
       )}
 
       {!loading && error && <GlassNotification type="danger" message={error} />}
@@ -203,6 +210,11 @@ export default function LabReportPreviewModal({ isOpen, requestId, onClose }) {
                         <strong>Clinical Indication:</strong> {res.clinicalIndication}
                       </div>
                     )}
+                    {res.technique && (
+                      <div>
+                        <strong>Technique:</strong> {res.technique}
+                      </div>
+                    )}
                     <div
                       className="glass-surface"
                       style={{ padding: '0.7rem', borderRadius: '10px', whiteSpace: 'pre-wrap' }}
@@ -229,6 +241,11 @@ export default function LabReportPreviewModal({ isOpen, requestId, onClose }) {
                     {res.recommendations && (
                       <div>
                         <strong>Recommendations:</strong> {res.recommendations}
+                      </div>
+                    )}
+                    {res.limitations && (
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        <strong>Limitations:</strong> {res.limitations}
                       </div>
                     )}
                     {(res.attachments || []).length > 0 && (
@@ -259,32 +276,56 @@ export default function LabReportPreviewModal({ isOpen, requestId, onClose }) {
                           <tbody>
                             {params.map((p, idx) => {
                               const fm = getLabFlagMeta(p.flag);
+                              const mode = inferInterpretationMode({
+                                category: item.testTypeId?.categoryId || null,
+                                test: item.testTypeId || {
+                                  code: item.testCodeSnapshot,
+                                  nameEn: item.testNameSnapshotEn,
+                                },
+                              });
+                              const showParamInterp = mode === 'PER_PARAMETER' && Boolean(p.interpretation?.trim());
                               return (
-                                <tr
-                                  key={`${p.key}-${idx}`}
-                                  style={{
-                                    borderBottom: '1px solid var(--glass-border)',
-                                    background: fm.key !== 'normal' && fm.key !== 'pending' ? fm.bg : 'transparent',
-                                  }}
-                                >
-                                  <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600 }}>{p.label}</td>
-                                  <td className="tabular-nums" style={{ padding: '0.45rem 0.5rem', fontWeight: 800 }}>
-                                    {p.value || '—'}
-                                  </td>
-                                  <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-muted)' }}>{p.unit || '—'}</td>
-                                  <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-muted)' }}>
-                                    {p.referenceRange || '—'}
-                                  </td>
-                                  <td style={{ padding: '0.45rem 0.5rem' }}>
-                                    <span className={`lab-flag-pill lab-flag-pill--${fm.key}`}>
-                                      {fm.isAlert && <AlertTriangle size={11} />}
-                                      {fm.label}
-                                    </span>
-                                  </td>
-                                  <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-secondary)' }}>
-                                    {p.comment || '—'}
-                                  </td>
-                                </tr>
+                                <Fragment key={`${p.key}-${idx}`}>
+                                  <tr
+                                    style={{
+                                      borderBottom: showParamInterp ? 'none' : '1px solid var(--glass-border)',
+                                      background: fm.key !== 'normal' && fm.key !== 'pending' ? fm.bg : 'transparent',
+                                    }}
+                                  >
+                                    <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600 }}>{p.label}</td>
+                                    <td className="tabular-nums" style={{ padding: '0.45rem 0.5rem', fontWeight: 800 }}>
+                                      {p.value || '—'}
+                                    </td>
+                                    <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-muted)' }}>{p.unit || '—'}</td>
+                                    <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-muted)' }}>
+                                      {p.referenceRange || '—'}
+                                    </td>
+                                    <td style={{ padding: '0.45rem 0.5rem' }}>
+                                      <span className={`lab-flag-pill lab-flag-pill--${fm.key}`}>
+                                        {fm.isAlert && <AlertTriangle size={11} />}
+                                        {fm.label}
+                                      </span>
+                                    </td>
+                                    <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-secondary)' }}>
+                                      {p.comment || '—'}
+                                    </td>
+                                  </tr>
+                                  {showParamInterp && (
+                                    <tr
+                                      style={{
+                                        borderBottom: '1px solid var(--glass-border)',
+                                        background: 'rgba(13, 148, 136, 0.06)',
+                                      }}
+                                    >
+                                      <td colSpan={6} style={{ padding: '0.32rem 0.75rem 0.45rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                        <strong style={{ color: 'var(--accent-primary)' }}>
+                                          Clinical Interpretation ({p.label}):
+                                        </strong>{' '}
+                                        {p.interpretation}
+                                      </td>
+                                    </tr>
+                                  )}
+                                </Fragment>
                               );
                             })}
                           </tbody>
@@ -295,11 +336,48 @@ export default function LabReportPreviewModal({ isOpen, requestId, onClose }) {
                         No parameter rows recorded for this item.
                       </div>
                     )}
-                    {res.interpretation && (
-                      <div className="glass-surface" style={{ padding: '0.65rem', borderRadius: '8px', fontSize: '0.84rem' }}>
-                        <strong>Laboratory Interpretation:</strong> {res.interpretation}
+                    {res.structuredInterpretation ? (
+                      <StructuredInterpretationCard
+                        structured={res.structuredInterpretation}
+                        title={
+                          inferInterpretationMode({
+                            category: item.testTypeId?.categoryId || null,
+                            test: item.testTypeId || {
+                              code: item.testCodeSnapshot,
+                              nameEn: item.testNameSnapshotEn,
+                            },
+                          }) === 'WHOLE_TEST'
+                            ? 'Clinical Interpretation (Unified Whole-Test)'
+                            : 'Structured Clinical Summary'
+                        }
+                      />
+                    ) : res.interpretation ? (
+                      <div
+                        className="glass-surface"
+                        style={{
+                          padding: '0.7rem',
+                          borderRadius: '8px',
+                          borderLeft: '3px solid var(--accent-primary)',
+                          fontSize: '0.84rem',
+                        }}
+                      >
+                        <strong>
+                          {inferInterpretationMode({
+                            category: item.testTypeId?.categoryId || null,
+                            test: item.testTypeId || {
+                              code: item.testCodeSnapshot,
+                              nameEn: item.testNameSnapshotEn,
+                            },
+                          }) === 'WHOLE_TEST'
+                            ? 'Clinical Interpretation (Unified Whole-Test):'
+                            : 'Overall Summary Note:'}
+                        </strong>{' '}
+                        {res.interpretation}
+                        <div style={{ marginTop: '0.35rem', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                          {CLINICAL_INTERPRETATION_DISCLAIMER}
+                        </div>
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 )}
 

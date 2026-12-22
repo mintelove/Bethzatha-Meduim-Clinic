@@ -1,6 +1,18 @@
 import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
+import {
+  CLINIC_EXCEL_COLORS,
+  CLINIC_PDF_COLORS,
+  addClinicExcelBanner,
+  attachPdfFooters,
+  drawClinicPdfHeader,
+  drawPdfInfoCard,
+  drawPdfTable,
+  sanitizeSheetName,
+  styleExcelDataRow,
+  styleExcelHeaderAndFreeze,
+} from '../utils/exportDesignSystem.js';
 import Medicine from '../models/Medicine.js';
 import MedicineCategory from '../models/MedicineCategory.js';
 import Supplier from '../models/Supplier.js';
@@ -614,7 +626,7 @@ export const listStoreMedicines = async ({
     if (stat.nearExpiryQuantity > 0) warnings.push('NEAR_EXPIRY');
     if (stat.expiredQuantity > 0) warnings.push('EXPIRED_BATCH_PRESENT');
 
-    const isAdminViewer = viewerRole === ROLES.SYSTEM_ADMIN;
+    const isAdminViewer = [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(viewerRole);
     const { purchasePrice: rawPurchasePrice, ...medWithoutCost } = m;
     const medBase = isAdminViewer ? m : medWithoutCost;
 
@@ -2783,79 +2795,103 @@ export const getInventoryReport = async ({ type = 'CURRENT_STOCK', startDate, en
   };
 };
 
+const inferInventoryColFmt = (col) => {
+  const k = String(col?.key || '').toLowerCase();
+  if (/(cost|value|price|sales|subtotal|discount|paidamount|revenue)/.test(k)) return '#,##0.00';
+  if (/(quantity|units|events|itemcount|balance)/.test(k)) return '#,##0';
+  return null;
+};
+
 export const generateInventoryReportPdfBuffer = async (report) => {
   const settings = await getOrCreateGlobalSettings();
+  const periodStr = `${report.dateRange?.startDate || 'All'} to ${report.dateRange?.endDate || 'Present'}`;
+  const columns = Array.isArray(report.columns) ? report.columns : [];
+  const rows = Array.isArray(report.rows) ? report.rows : [];
 
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36 });
+    const doc = new PDFDocument({
+      size: 'A4',
+      layout: 'landscape',
+      margin: 34,
+      bufferPages: true,
+      info: {
+        Title: `${settings.clinicNameEn || 'Bethzatha Medium Clinic'} — ${report.title || 'Inventory Report'}`,
+        Author: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      },
+    });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.fontSize(16).fillColor('#0f172a').text(settings.clinicNameEn, { align: 'left' });
-    doc.fontSize(12).fillColor('#0f766e').text(report.title);
-    doc
-      .fontSize(8.5)
-      .fillColor('#475569')
-      .text(
-        `Generated: ${new Date(report.generatedAt).toLocaleString()} | Period: ${
-          report.dateRange?.startDate || 'All'
-        } to ${report.dateRange?.endDate || 'Present'}`
-      );
-    doc.moveDown(0.75);
-
-    const startX = 36;
-    const usableWidth = doc.page.width - 72;
-    const colWidth = usableWidth / Math.max(1, report.columns.length);
-
-    const drawHeader = (yPos) => {
-      doc.rect(startX, yPos, usableWidth, 20).fill('#0f172a');
-      doc.fillColor('#ffffff').fontSize(8);
-      report.columns.forEach((col, idx) => {
-        doc.text(col.label, startX + idx * colWidth + 4, yPos + 6, {
-          width: colWidth - 8,
-          ellipsis: true,
-        });
-      });
-    };
-
-    let y = doc.y;
-    drawHeader(y);
-    y += 22;
-
-    report.rows.forEach((row, rIdx) => {
-      if (y > doc.page.height - 60) {
-        doc.addPage();
-        y = 36;
-        drawHeader(y);
-        y += 22;
-      }
-      if (rIdx % 2 === 0) {
-        doc.rect(startX, y - 2, usableWidth, 18).fill('#f8fafc');
-      }
-      doc.fillColor('#0f172a').fontSize(8);
-      report.columns.forEach((col, idx) => {
-        const val = row[col.key] ?? '';
-        doc.text(String(val), startX + idx * colWidth + 4, y + 3, {
-          width: colWidth - 8,
-          ellipsis: true,
-        });
-      });
-      y += 18;
+    drawClinicPdfHeader(doc, {
+      clinicName: settings.clinicNameEn || 'BETHZATHA MEDIUM CLINIC',
+      address: settings.address || '',
+      phone: settings.phone || '',
+      email: settings.email || '',
+      title: String(report.title || 'PHARMACY & INVENTORY REPORT').toUpperCase(),
+      subtitle: `Inventory Export (${report.type || 'REPORT'}) · ${rows.length} record(s)`,
+      metaRight: [
+        `Period: ${periodStr}`,
+        `Currency: ${report.currency || settings.currency || 'ETB'}`,
+        `Generated: ${new Date(report.generatedAt || Date.now()).toLocaleString()}`,
+      ],
+      compact: true,
     });
 
-    doc.moveDown(1);
-    doc.y = y + 8;
-    doc
-      .fontSize(9)
-      .fillColor('#0f172a')
-      .text(
-        `Summary: ${Object.entries(report.summary || {})
-          .map(([k, v]) => `${k}: ${v}`)
-          .join(' | ')}`
-      );
+    const summaryEntries = Object.entries(report.summary || {}).map(([k, v]) => [
+      k.replace(/([A-Z])/g, ' $1').replace(/^./, (s) => s.toUpperCase()).trim(),
+      typeof v === 'number'
+        ? /(cost|value|sales|revenue|profit)/i.test(k)
+          ? `${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${report.currency || settings.currency || 'ETB'}`
+          : v.toLocaleString('en-US')
+        : String(v ?? '—'),
+    ]);
 
+    if (summaryEntries.length > 0) {
+      drawPdfInfoCard(doc, summaryEntries, {
+        columns: Math.min(4, Math.max(1, summaryEntries.length)),
+        bg: CLINIC_PDF_COLORS.softTeal,
+        border: CLINIC_PDF_COLORS.teal,
+        fontSize: 8.2,
+      });
+    }
+
+    const formattedRows = rows.map((r) => {
+      const out = { ...r };
+      columns.forEach((c) => {
+        const fmt = inferInventoryColFmt(c);
+        if (fmt === '#,##0.00' && r[c.key] !== null && r[c.key] !== undefined && Number.isFinite(Number(r[c.key]))) {
+          out[c.key] = Number(r[c.key]).toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        } else if (fmt === '#,##0' && r[c.key] !== null && r[c.key] !== undefined && Number.isFinite(Number(r[c.key]))) {
+          out[c.key] = Number(r[c.key]).toLocaleString('en-US');
+        }
+      });
+      return out;
+    });
+
+    drawPdfTable(doc, {
+      columns: columns.map((c) => ({
+        key: c.key,
+        label: c.label,
+        flex: Math.max(0.7, (Number(c.width) || 16) / 14),
+        align: inferInventoryColFmt(c) ? 'right' : 'left',
+        bold: c.key === 'medicine' || c.key === 'sku' || c.key === 'invoiceNumber' || c.key === 'purchaseNumber',
+      })),
+      rows: formattedRows,
+      headerBg: CLINIC_PDF_COLORS.navy,
+      fontSize: 7.8,
+      headerFontSize: 7.8,
+      emptyMessage: 'No pharmacy inventory records match the selected criteria.',
+    });
+
+    attachPdfFooters(doc, {
+      clinicName: settings.clinicNameEn || 'Bethzatha Medium Clinic',
+      label: report.title || 'Pharmacy & Inventory Report',
+    });
     doc.end();
   });
 };
@@ -2863,37 +2899,68 @@ export const generateInventoryReportPdfBuffer = async (report) => {
 export const generateInventoryReportExcelBuffer = async (report) => {
   const settings = await getOrCreateGlobalSettings();
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = settings.clinicNameEn;
+  workbook.creator = settings.clinicNameEn || 'Bethzatha Medium Clinic';
   workbook.created = new Date();
 
-  const sheet = workbook.addWorksheet(report.type.slice(0, 31));
-  sheet.addRow([settings.clinicNameEn]);
-  sheet.addRow([report.title]);
-  sheet.addRow([
-    `Generated: ${new Date(report.generatedAt).toLocaleString()}`,
-    `Range: ${report.dateRange?.startDate || 'All'} - ${report.dateRange?.endDate || 'Present'}`,
-  ]);
-  sheet.addRow([]);
+  const columns = (report.columns || []).map((c) => ({
+    ...c,
+    numFmt: inferInventoryColFmt(c),
+  }));
+  const rows = Array.isArray(report.rows) ? report.rows : [];
 
-  const headerRow = sheet.addRow(report.columns.map((c) => c.label));
-  headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  headerRow.eachCell((cell) => {
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+  const sheet = workbook.addWorksheet(sanitizeSheetName(report.title || report.type, 'Inventory'), {
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  sheet.columns = columns.map((c) => ({ width: Math.max(12, Number(c.width) || 16) }));
+
+  addClinicExcelBanner(sheet, {
+    clinicName: settings.clinicNameEn || 'BETHZATHA MEDIUM CLINIC',
+    title: report.title || 'Pharmacy & Inventory Report',
+    subtitle: `Period: ${report.dateRange?.startDate || 'All'} to ${report.dateRange?.endDate || 'Present'}  |  Currency: ${report.currency || settings.currency || 'ETB'}  |  Records: ${rows.length}  |  Generated: ${new Date(report.generatedAt || Date.now()).toLocaleString()}`,
+    colCount: columns.length,
+    workbook,
+    includeLogo: true,
   });
 
-  report.columns.forEach((col, idx) => {
-    sheet.getColumn(idx + 1).width = col.width || 16;
+  const headerRow = sheet.addRow(columns.map((c) => c.label));
+  styleExcelHeaderAndFreeze(sheet, headerRow, columns.length, CLINIC_EXCEL_COLORS.navy);
+
+  rows.forEach((row, idx) => {
+    const vals = columns.map((c) => {
+      const v = row[c.key];
+      if (c.numFmt && v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) {
+        return Number(v);
+      }
+      return v ?? '';
+    });
+    const er = sheet.addRow(vals);
+    er.height = 19;
+    styleExcelDataRow(er, idx, columns);
   });
 
-  for (const row of report.rows) {
-    sheet.addRow(report.columns.map((c) => row[c.key] ?? ''));
+  sheet.autoFilter = {
+    from: { row: headerRow.number, column: 1 },
+    to: { row: Math.max(headerRow.number, headerRow.number + rows.length), column: Math.max(1, columns.length) },
+  };
+
+  const summaryEntries = Object.entries(report.summary || {});
+  if (summaryEntries.length > 0) {
+    sheet.addRow([]);
+    const sumHdr = sheet.addRow(['Summary Metric', 'Value']);
+    sumHdr.font = { bold: true, color: { argb: CLINIC_EXCEL_COLORS.white }, size: 9.5 };
+    [1, 2].forEach((c) => {
+      sumHdr.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CLINIC_EXCEL_COLORS.teal } };
+    });
+    summaryEntries.forEach(([k, v], i) => {
+      const isMoney = /(cost|value|sales|revenue|profit)/i.test(k);
+      const sr = sheet.addRow([
+        k.replace(/([A-Z])/g, ' $1').replace(/^./, (s) => s.toUpperCase()).trim(),
+        typeof v === 'number' ? v : String(v ?? ''),
+      ]);
+      styleExcelDataRow(sr, i, [{}, typeof v === 'number' ? { numFmt: isMoney ? '#,##0.00' : '#,##0' } : {}]);
+      sr.getCell(1).font = { bold: true, size: 9.5, color: { argb: CLINIC_EXCEL_COLORS.text } };
+    });
   }
-
-  sheet.addRow([]);
-  sheet.addRow([
-    'Summary',
-    ...Object.entries(report.summary || {}).map(([k, v]) => `${k}: ${v}`),
-  ]);
 
   const buffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(buffer);

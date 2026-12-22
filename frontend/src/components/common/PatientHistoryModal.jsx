@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ClinicLoadingAnimation } from './ClinicLoadingAnimation';
 import {
   X,
   Search,
@@ -799,9 +800,10 @@ export default function PatientHistoryModal({
         {/* Scrollable History Content (Isolated from Background Page) */}
         <div className="phm-scroll-body">
           {loading && !data ? (
-            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-              Loading authorized patient history from MongoDB Atlas...
-            </div>
+            <ClinicLoadingAnimation
+              variant="modal"
+              label="Loading authorized patient history"
+            />
           ) : error && !data ? (
             <GlassNotification
               type="danger"
@@ -1235,6 +1237,17 @@ export default function PatientHistoryModal({
                                               rows={it.result.parameters}
                                               rowKey="key"
                                             />
+                                          )}
+                                          {(it.result.parameters || []).some((pm) => pm.interpretation?.trim()) && (
+                                            <div style={{ marginTop: '0.3rem', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                                              {(it.result.parameters || [])
+                                                .filter((pm) => pm.interpretation?.trim())
+                                                .map((pm, pmIdx) => (
+                                                  <div key={`ph-pi-${pm.key}-${pmIdx}`} style={{ color: 'var(--text-secondary)', fontSize: '0.76rem' }}>
+                                                    <strong>Interpretation ({pm.label}):</strong> {pm.interpretation}
+                                                  </div>
+                                                ))}
+                                            </div>
                                           )}
                                           {it.result.interpretation && (
                                             <div style={{ marginTop: '0.3rem', color: 'var(--text-secondary)' }}>

@@ -2,14 +2,51 @@ import mongoose from 'mongoose';
 
 const sexAgeRangeSchema = new mongoose.Schema(
   {
-    sex: { type: String, enum: ['MALE', 'FEMALE', 'ANY'], default: 'ANY' },
+    sex: { type: String, enum: ['MALE', 'FEMALE', 'BOTH', 'ANY'], default: 'ANY' },
+    ageGroup: { type: String, enum: ['ALL', 'ADULT', 'CHILD', 'CUSTOM'], default: 'ALL' },
     minAge: { type: Number, default: null },
     maxAge: { type: Number, default: null },
+    isPregnant: { type: Boolean, default: false },
     minNormal: { type: Number, default: null },
     maxNormal: { type: Number, default: null },
     criticalMin: { type: Number, default: null },
     criticalMax: { type: Number, default: null },
+    qualitativeReference: { type: String, trim: true, default: '' },
     referenceRangeText: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
+const paramInterpretationTemplateSchema = new mongoose.Schema(
+  {
+    normal: { type: String, trim: true, default: '' },
+    low: { type: String, trim: true, default: '' },
+    high: { type: String, trim: true, default: '' },
+    positive: { type: String, trim: true, default: '' },
+    negative: { type: String, trim: true, default: '' },
+    abnormal: { type: String, trim: true, default: '' },
+    clinicalSignificance: { type: String, trim: true, default: '' },
+    limitations: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
+const wholeTestInterpretationTemplateSchema = new mongoose.Schema(
+  {
+    normal: { type: String, trim: true, default: '' },
+    commonAbnormal: { type: String, trim: true, default: '' },
+    clinicalSignificance: { type: String, trim: true, default: '' },
+    limitations: { type: String, trim: true, default: '' },
+    samplePatterns: {
+      type: [
+        {
+          label: { type: String, trim: true, default: '' },
+          patternKey: { type: String, trim: true, default: '' },
+          templateText: { type: String, trim: true, default: '' },
+        },
+      ],
+      default: [],
+    },
   },
   { _id: false }
 );
@@ -21,11 +58,16 @@ const parameterTemplateSchema = new mongoose.Schema(
     labelAm: { type: String, trim: true, default: '' },
     unit: { type: String, trim: true, default: '' },
     referenceRangeText: { type: String, trim: true, default: '' },
+    qualitativeReference: { type: String, trim: true, default: '' },
     minNormal: { type: Number, default: null },
     maxNormal: { type: Number, default: null },
     criticalMin: { type: Number, default: null },
     criticalMax: { type: Number, default: null },
     sexRanges: { type: [sexAgeRangeSchema], default: [] },
+    interpretationTemplates: {
+      type: paramInterpretationTemplateSchema,
+      default: () => ({}),
+    },
     inputType: {
       type: String,
       enum: ['NUMBER', 'TEXT', 'SELECT'],
@@ -69,6 +111,31 @@ const laboratoryTestTypeSchema = new mongoose.Schema(
     },
     parameterTemplates: {
       type: [parameterTemplateSchema],
+      default: [],
+    },
+    interpretationMode: {
+      type: String,
+      enum: ['WHOLE_TEST', 'PER_PARAMETER'],
+      default: 'PER_PARAMETER',
+    },
+    wholeTestInterpretationTemplates: {
+      type: wholeTestInterpretationTemplateSchema,
+      default: () => ({}),
+    },
+    templateVersion: { type: Number, default: 1, min: 1 },
+    templateHistory: {
+      type: [
+        {
+          version: Number,
+          savedAt: { type: Date, default: Date.now },
+          savedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+          savedByName: { type: String, trim: true, default: '' },
+          note: { type: String, trim: true, default: '' },
+          interpretationMode: { type: String, enum: ['WHOLE_TEST', 'PER_PARAMETER'], default: 'PER_PARAMETER' },
+          wholeTestInterpretationTemplates: { type: mongoose.Schema.Types.Mixed, default: {} },
+          parameterTemplates: { type: mongoose.Schema.Types.Mixed, default: [] },
+        },
+      ],
       default: [],
     },
     isActive: { type: Boolean, default: true },

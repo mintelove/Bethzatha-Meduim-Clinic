@@ -19,7 +19,19 @@ import {
   listBackups,
   verifyAndTestRestoreBackup,
   getBackupDownloadBuffer,
+  previewBackupRestore,
+  executeBackupRestore,
 } from '../services/backup.service.js';
+import {
+  generateExcelBackupBuffer,
+  generatePdfBackupReportBuffer,
+} from '../services/backupExport.service.js';
+import {
+  getResetSummary,
+  executeDataReset,
+  getDeveloperAccessStatus,
+  toggleDeveloperAccess,
+} from '../services/dataManagement.service.js';
 import {
   listUltrasoundTemplates,
   getUltrasoundTemplateById,
@@ -67,7 +79,7 @@ export const getFinanceReport = asyncHandler(async (req, res) => {
 });
 
 export const getOpsReport = asyncHandler(async (req, res) => {
-  const report = await getOperationalReport(req.query);
+  const report = await getOperationalReport(req.query, req.user?.role);
   if (req.query.format === 'pdf') {
     const buffer = await generateTablePdfBuffer(report);
     res.setHeader('Content-Type', 'application/pdf');
@@ -202,5 +214,131 @@ export const patchAdminUltrasoundTemplateStatus = asyncHandler(async (req, res) 
   return sendSuccess(res, {
     message: `Ultrasound template ${template.isActive ? 'activated' : 'deactivated'}.`,
     data: { template },
+  });
+});
+
+// Reset & Data Management
+export const getDataResetSummary = asyncHandler(async (_req, res) => {
+  const summary = await getResetSummary();
+  return sendSuccess(res, {
+    message: 'Data reset summary retrieved.',
+    data: summary,
+  });
+});
+
+export const postExecuteDataReset = asyncHandler(async (req, res) => {
+  const result = await executeDataReset(req.body, req.user, getReqMeta(req));
+  return sendSuccess(res, {
+    message: `Selected data reset completed cleanly. Safety backup: ${result.safetyBackupNumber}.`,
+    data: result,
+  });
+});
+
+// Developer Access Management
+export const getAdminDeveloperStatus = asyncHandler(async (_req, res) => {
+  const data = await getDeveloperAccessStatus();
+  return sendSuccess(res, {
+    message: 'Developer access status retrieved.',
+    data,
+  });
+});
+
+export const patchAdminDeveloperStatus = asyncHandler(async (req, res) => {
+  const account = await toggleDeveloperAccess(
+    req.params.id,
+    req.body.isActive,
+    req.user,
+    getReqMeta(req)
+  );
+  return sendSuccess(res, {
+    message: `Developer account ${account.isActive ? 'enabled' : 'disabled and sessions revoked'}.`,
+    data: { account },
+  });
+});
+
+// Backup Multi-Format Exports
+export const getExportExcelBackup = asyncHandler(async (req, res) => {
+  const buffer = await generateExcelBackupBuffer({ viewerRole: req.user?.role });
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="bethzatha-clinic-backup-${stamp}.xlsx"`
+  );
+  return res.send(buffer);
+});
+
+export const getExportPdfBackupReport = asyncHandler(async (req, res) => {
+  const buffer = await generatePdfBackupReportBuffer({ viewerRole: req.user?.role });
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="bethzatha-clinic-backup-report-${stamp}.pdf"`
+  );
+  return res.send(buffer);
+});
+
+// Backup Restore Preview & Execute (Stored or Uploaded)
+export const postPreviewBackupRestore = asyncHandler(async (req, res) => {
+  const preview = await previewBackupRestore({
+    backupId: req.params.id,
+    mode: req.body?.mode,
+    conflictPolicy: req.body?.conflictPolicy,
+  });
+  return sendSuccess(res, {
+    message: 'Backup restoration preview generated.',
+    data: preview,
+  });
+});
+
+export const postPreviewUploadedBackupRestore = asyncHandler(async (req, res) => {
+  const preview = await previewBackupRestore({
+    archiveBase64: req.body?.archiveBase64,
+    fileName: req.body?.fileName,
+    mode: req.body?.mode,
+    conflictPolicy: req.body?.conflictPolicy,
+  });
+  return sendSuccess(res, {
+    message: 'Uploaded backup archive validated and previewed.',
+    data: preview,
+  });
+});
+
+export const postExecuteBackupRestore = asyncHandler(async (req, res) => {
+  const result = await executeBackupRestore({
+    backupId: req.params.id,
+    mode: req.body?.mode,
+    conflictPolicy: req.body?.conflictPolicy,
+    password: req.body?.password,
+    confirmPassword: req.body?.confirmPassword,
+    confirmedDestructive: req.body?.confirmedDestructive,
+    actor: req.user,
+    reqMeta: getReqMeta(req),
+  });
+  return sendSuccess(res, {
+    message: `Database restore (${result.mode}) completed successfully.`,
+    data: result,
+  });
+});
+
+export const postExecuteUploadedBackupRestore = asyncHandler(async (req, res) => {
+  const result = await executeBackupRestore({
+    archiveBase64: req.body?.archiveBase64,
+    fileName: req.body?.fileName,
+    mode: req.body?.mode,
+    conflictPolicy: req.body?.conflictPolicy,
+    password: req.body?.password,
+    confirmPassword: req.body?.confirmPassword,
+    confirmedDestructive: req.body?.confirmedDestructive,
+    actor: req.user,
+    reqMeta: getReqMeta(req),
+  });
+  return sendSuccess(res, {
+    message: `Database restore (${result.mode}) from uploaded file completed successfully.`,
+    data: result,
   });
 });

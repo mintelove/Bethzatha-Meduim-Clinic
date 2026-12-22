@@ -68,6 +68,70 @@ export const adminService = {
     return res.data;
   },
 
+  async downloadExcelBackup() {
+    const res = await api.get('/admin/backups/export/excel', {
+      responseType: 'blob',
+    });
+    return res.data;
+  },
+
+  async downloadPdfBackupReport() {
+    const res = await api.get('/admin/backups/export/pdf', {
+      responseType: 'blob',
+    });
+    return res.data;
+  },
+
+  async previewBackupRestore(id, payload = {}) {
+    const res = await api.post(`/admin/backups/${id}/restore-preview`, payload);
+    return res.data.data;
+  },
+
+  async previewUploadedBackupRestore(payload) {
+    const res = await api.post('/admin/backups/restore-preview-upload', payload);
+    return res.data.data;
+  },
+
+  async executeBackupRestore(id, payload) {
+    const res = await api.post(`/admin/backups/${id}/restore`, payload);
+    return res.data.data;
+  },
+
+  async executeUploadedBackupRestore(payload) {
+    const res = await api.post('/admin/backups/restore-upload', payload);
+    return res.data.data;
+  },
+
+  async getResetSummary() {
+    const res = await api.get('/admin/data/reset-summary');
+    return res.data.data;
+  },
+
+  async executeDataReset(payload) {
+    const res = await api.post('/admin/data/reset', payload);
+    return res.data.data;
+  },
+
+  async getDeveloperAccess() {
+    const res = await api.get('/admin/developer');
+    return res.data.data;
+  },
+
+  async toggleDeveloperAccess(id, isActive) {
+    const res = await api.patch(`/admin/developer/${id}/status`, { isActive });
+    return res.data.data.account;
+  },
+
+  async getDeveloperSystemStatus() {
+    const res = await api.get('/developer/status');
+    return res.data.data;
+  },
+
+  async getDeveloperAuditLogs() {
+    const res = await api.get('/developer/audit');
+    return res.data.data.logs || [];
+  },
+
   async listUltrasoundTemplates(params = {}) {
     const res = await api.get('/admin/ultrasound-templates', { params });
     return res.data.data.templates || [];

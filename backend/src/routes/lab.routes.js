@@ -13,6 +13,7 @@ import {
   searchHistoryPatientsQuerySchema,
   collectSampleSchema,
   saveLabResultSchema,
+  generateInterpretationSchema,
   finalizeLabReportSchema,
   amendLabResultSchema,
   createCategorySchema,
@@ -31,6 +32,7 @@ import {
   postCollectSample,
   postStartTesting,
   postSaveResult,
+  postGenerateInterpretation,
   postFinalizeReport,
   postAmendResult,
   getReportPdf,
@@ -40,6 +42,7 @@ import {
   postTestType,
   patchTestType,
   removeTestType,
+  getTestTemplateHistory,
   postReturnLabForPayment,
 } from '../controllers/lab.controller.js';
 import { getCatalog } from '../controllers/opd.controller.js';
@@ -103,6 +106,13 @@ router.post(
   postSaveResult
 );
 router.post(
+  '/requests/:id/generate-interpretation',
+  authorizeRoles(ROLES.LABORATORY, ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  validate(generateInterpretationSchema),
+  postGenerateInterpretation
+);
+router.post(
   '/requests/:id/finalize',
   authorizeRoles(ROLES.LABORATORY),
   validate(idParamSchema, 'params'),
@@ -157,16 +167,22 @@ router.delete(
 );
 router.post(
   '/catalog/tests',
-  authorizeRoles(ROLES.SYSTEM_ADMIN),
+  authorizeRoles(ROLES.SYSTEM_ADMIN, ROLES.LABORATORY),
   validate(createTestTypeSchema),
   postTestType
 );
 router.patch(
   '/catalog/tests/:id',
-  authorizeRoles(ROLES.SYSTEM_ADMIN),
+  authorizeRoles(ROLES.SYSTEM_ADMIN, ROLES.LABORATORY),
   validate(idParamSchema, 'params'),
   validate(updateTestTypeSchema),
   patchTestType
+);
+router.get(
+  '/catalog/tests/:id/history',
+  authorizeRoles(ROLES.SYSTEM_ADMIN, ROLES.LABORATORY),
+  validate(idParamSchema, 'params'),
+  getTestTemplateHistory
 );
 router.delete(
   '/catalog/tests/:id',

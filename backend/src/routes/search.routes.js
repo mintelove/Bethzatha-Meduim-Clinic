@@ -1,15 +1,17 @@
 import { Router } from 'express';
+import { CLINIC_ROLES } from '../config/constants.js';
 import {
   authenticate,
   requirePasswordChangeCompleted,
 } from '../middleware/auth.middleware.js';
+import { authorizeRoles } from '../middleware/rbac.middleware.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { executeAdvancedSearch } from '../services/search.service.js';
 
 const router = Router();
 
-router.use(authenticate, requirePasswordChangeCompleted);
+router.use(authenticate, requirePasswordChangeCompleted, authorizeRoles(...CLINIC_ROLES));
 
 router.get(
   '/',

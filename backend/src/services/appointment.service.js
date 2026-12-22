@@ -806,7 +806,7 @@ export const startAppointmentConsultation = async (
   actor,
   reqMeta = {}
 ) => {
-  if (!actor || ![ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN].includes(actor.role)) {
+  if (!actor || ![ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actor.role)) {
     throw new ApiError(
       403,
       'DIRECT_WORKFLOW_FORBIDDEN',

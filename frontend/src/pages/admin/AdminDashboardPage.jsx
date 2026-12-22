@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   Users,
   Stethoscope,
@@ -36,6 +37,7 @@ import PatientFlowPipeline from '../../components/dashboard/PatientFlowPipeline'
 import AppointmentsCommandCard from '../../components/dashboard/AppointmentsCommandCard';
 import ClinicalOperationsPanel from '../../components/dashboard/ClinicalOperationsPanel';
 import InventoryIntelligencePanel from '../../components/dashboard/InventoryIntelligencePanel';
+import LabQuickAccessPanel from '../../components/admin/LabQuickAccessPanel';
 import {
   RecentTransactionsTable,
   RecentPatientActivityTable,
@@ -342,11 +344,13 @@ export default function AdminDashboardPage() {
       )}
 
       {loading && !data ? (
-        <div className="cc-kpi-row" aria-label="Loading dashboard">
-          {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="glass-surface cc-skeleton" style={{ height: '94px' }} />
-          ))}
-        </div>
+        <GlassCard>
+          <ClinicLoadingAnimation
+            variant="page"
+            label="Loading admin analytics dashboard"
+            subtitle="Bethzatha Medium Clinic · Command Center"
+          />
+        </GlassCard>
       ) : null}
 
       {/* SECTION 1: FINANCIAL ANALYTICS COMMAND */}
@@ -576,6 +580,9 @@ export default function AdminDashboardPage() {
         onViewExpiring={() => navigate('/admin/store/catalog?availability=NEAR_EXPIRY')}
         onMetricSelect={(avail) => navigate(`/admin/store/catalog?availability=${avail}`)}
       />
+
+      {/* SECTION 4.5: DIRECT LABORATORY & STOCK ACCESS */}
+      <LabQuickAccessPanel />
 
       {/* SECTION 5: RECENT TRANSACTIONS & RECENT PATIENT ACTIVITY */}
       <div className="cc-two-col">

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ClinicLoadingAnimation } from '../common/ClinicLoadingAnimation';
 import {
   X,
   RotateCcw,
@@ -433,10 +434,11 @@ export default function OpdSectionPreviewModal({
           )}
 
           {loading && !historyData && visitLabReqs.length === 0 ? (
-            <GlassCard style={{ padding: '2rem', textAlign: 'center' }}>
-              <div style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>
-                Loading live patient records...
-              </div>
+            <GlassCard style={{ padding: '0.75rem' }}>
+              <ClinicLoadingAnimation
+                variant="modal"
+                label="Loading live patient records"
+              />
             </GlassCard>
           ) : null}
 
@@ -539,9 +541,31 @@ export default function OpdSectionPreviewModal({
                       />
                     )}
 
+                    {(result.parameters || []).some((p) => p.interpretation?.trim()) && (
+                      <div style={{ marginTop: '0.55rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                        {(result.parameters || [])
+                          .filter((p) => p.interpretation?.trim())
+                          .map((p, idx) => (
+                            <div
+                              key={`opd-pi-${p.key || p.label}-${idx}`}
+                              style={{
+                                padding: '0.45rem 0.65rem',
+                                borderRadius: '8px',
+                                borderLeft: '3px solid var(--accent-primary)',
+                                background: 'rgba(13, 148, 136, 0.08)',
+                                fontSize: '0.8rem',
+                              }}
+                            >
+                              <strong>Clinical Interpretation ({p.label}):</strong> {p.interpretation}
+                            </div>
+                          ))}
+                      </div>
+                    )}
+
                     {(result.interpretation || result.technicianComment || req.clinicalNotes) && (
                       <div style={{ marginTop: '0.6rem', padding: '0.55rem 0.7rem', borderRadius: '10px', background: 'rgba(148,163,184,0.08)', fontSize: '0.82rem' }}>
-                        <strong>Lab Comments:</strong> {result.interpretation || result.technicianComment || req.clinicalNotes}
+                        <strong>{result.interpretation ? 'Clinical Interpretation:' : 'Lab Comments:'}</strong>{' '}
+                        {result.interpretation || result.technicianComment || req.clinicalNotes}
                       </div>
                     )}
                   </GlassCard>

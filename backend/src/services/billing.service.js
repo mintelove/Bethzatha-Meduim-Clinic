@@ -2,6 +2,13 @@ import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import { getOfficialClinicLogoPath } from '../utils/clinicLogo.js';
+import {
+  CLINIC_PDF_COLORS,
+  drawClinicPdfHeader,
+  drawPdfInfoCard,
+  drawPdfTable,
+  attachPdfFooters,
+} from '../utils/exportDesignSystem.js';
 import Patient from '../models/Patient.js';
 import PatientVisit from '../models/PatientVisit.js';
 import Invoice from '../models/Invoice.js';
@@ -28,7 +35,11 @@ import {
 import { recordAuditLog } from './audit.service.js';
 import { getIO } from '../config/socket.js';
 import { dispatchNotification } from './notification.service.js';
-import { recordPatientTransfer } from './transfer.service.js';
+import {
+  recordPatientTransfer,
+  findAuthoritativePaymentTransferForInvoice,
+} from './transfer.service.js';
+import { buildTransferPaymentContext } from '../utils/transferHighlight.js';
 import {
   getLocalYmd,
   dayBoundsUtc,
@@ -460,7 +471,7 @@ export const createInvoice = async (payload, actor, reqMeta = {}) => {
   const maxAllowedDiscount = roundMoney(
     (subtotalAmount * settings.maxDiscountPercent) / 100
   );
-  if (discountAmount > maxAllowedDiscount && actor.role !== 'SYSTEM_ADMIN') {
+  if (discountAmount > maxAllowedDiscount && !['SYSTEM_ADMIN', 'DEVELOPER'].includes(actor.role)) {
     throw new ApiError(
       403,
       'DISCOUNT_LIMIT_EXCEEDED',
@@ -634,7 +645,7 @@ export const getInvoiceDetails = async (invoiceId) => {
     throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
   }
 
-  const [items, payments, refunds] = await Promise.all([
+  const [items, payments, refunds, rawTransfer] = await Promise.all([
     InvoiceItem.find({ invoiceId }).lean(),
     Payment.find({ invoiceId })
       .sort({ collectedAt: -1 })
@@ -645,9 +656,35 @@ export const getInvoiceDetails = async (invoiceId) => {
       .sort({ processedAt: -1 })
       .populate('approvedBy', 'username displayName')
       .lean(),
+    findAuthoritativePaymentTransferForInvoice(invoice),
   ]);
 
-  return { invoice, items, payments, refunds };
+  const paymentTransfer = rawTransfer
+    ? {
+        ...rawTransfer,
+        ...buildTransferPaymentContext(rawTransfer, invoice),
+      }
+    : null;
+  const authoritativeAmount = roundMoney(
+    Math.max(0, Number(invoice.totalAmount || 0) - Number(invoice.paidAmount || 0))
+  );
+  const isAmountLocked = Boolean(
+    ['UNPAID', 'PARTIALLY_PAID'].includes(invoice.status) &&
+      (paymentTransfer?.isPaymentLocked ||
+        ['ULTRASOUND', 'LABORATORY', 'PHARMACY', 'REGISTRATION_CONSULTATION'].includes(
+          invoice.invoiceCategory
+        ))
+  );
+
+  return {
+    invoice,
+    items,
+    payments,
+    refunds,
+    paymentTransfer,
+    isAmountLocked,
+    authoritativeAmount,
+  };
 };
 
 export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {}) => {
@@ -677,6 +714,7 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
 
   const session = await mongoose.startSession();
   let result = null;
+  let tamperAuditPayload = null;
 
   try {
     await session.withTransaction(async () => {
@@ -709,6 +747,36 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
 
       if (paymentAmount <= 0) {
         throw new ApiError(400, 'INVALID_PAYMENT_AMOUNT', 'Payment amount must be positive.');
+      }
+
+      const authoritativeTransfer = await findAuthoritativePaymentTransferForInvoice(
+        invoice,
+        session
+      );
+      const transferLockActive = Boolean(authoritativeTransfer);
+
+      if (
+        actor.role === ROLES.RECEPTIONIST &&
+        transferLockActive &&
+        paymentAmount !== remainingBalance
+      ) {
+        tamperAuditPayload = {
+          entityId: invoice._id,
+          metadata: {
+            invoiceNumber: invoice.invoiceNumber,
+            invoiceCategory: invoice.invoiceCategory,
+            attemptedAmount: paymentAmount,
+            authoritativeAmount: remainingBalance,
+            currency: settings.currency,
+            transferId: String(authoritativeTransfer._id),
+            transferReason: authoritativeTransfer.reason,
+          },
+        };
+        throw new ApiError(
+          403,
+          'PAYMENT_AMOUNT_LOCKED',
+          `Payment amount is locked by the sending department (${remainingBalance.toFixed(2)} ${settings.currency}). Attempted amount (${paymentAmount.toFixed(2)} ${settings.currency}) was rejected.`
+        );
       }
 
       if (paymentAmount > remainingBalance) {
@@ -934,19 +1002,53 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
         idempotentReplay: false,
       };
     });
+  } catch (err) {
+    if (tamperAuditPayload) {
+      await recordAuditLog({
+        actor,
+        action: 'PAYMENT_AMOUNT_TAMPER_BLOCKED',
+        entityType: 'Invoice',
+        entityId: tamperAuditPayload.entityId,
+        status: 'FAILURE',
+        metadata: tamperAuditPayload.metadata,
+        reqMeta,
+      }).catch(() => {});
+    }
+    throw err;
   } finally {
     await session.endSession();
   }
 
   if (result?.invoice?.status === 'PAID') {
+    const paidInvIdStr = String(result.invoice._id);
+    const paidAtNow = new Date();
+    const matchTransferOr = [
+      { entityType: 'Invoice', entityId: paidInvIdStr },
+      { 'metadata.invoiceId': paidInvIdStr },
+    ];
+    if (result.invoice.invoiceCategory === 'ULTRASOUND') {
+      const paidUs = await UltrasoundRequest.findOne({ invoiceId: result.invoice._id })
+        .select('_id')
+        .lean();
+      if (paidUs?._id) {
+        matchTransferOr.push({ entityType: 'UltrasoundRequest', entityId: String(paidUs._id) });
+      }
+    }
     await PatientTransferEvent.updateMany(
       {
         toRole: ROLES.RECEPTIONIST,
-        entityType: 'Invoice',
-        entityId: String(result.invoice._id),
-        isNewArrival: true,
+        $or: matchTransferOr,
       },
-      { $set: { isNewArrival: false, acknowledgedAt: new Date(), acknowledgedBy: actor._id } }
+      {
+        $set: {
+          isNewArrival: false,
+          workflowStatus: 'PAID',
+          acknowledgedAt: paidAtNow,
+          acknowledgedBy: actor._id,
+          'metadata.requiresPayment': false,
+          'metadata.paidAt': paidAtNow.toISOString(),
+        },
+      }
     );
     await Notification.updateMany(
       {
@@ -1589,64 +1691,88 @@ export const generateReceiptPdfBuffer = async (receiptId) => {
   const qrBuffer = Buffer.from(qrDataUrl.split(',')[1], 'base64');
 
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A5', margin: 28 });
+    const doc = new PDFDocument({ size: 'A5', margin: 26, bufferPages: true });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    const logoPath = getOfficialClinicLogoPath();
-    if (logoPath) {
-      doc.image(logoPath, doc.page.width / 2 - 28, doc.y, { fit: [56, 40], align: 'center' });
-      doc.moveDown(2.6);
-    }
-    doc.fontSize(15).fillColor('#0f172a').text(s.clinicNameEn, { align: 'center' });
-    doc
-      .fontSize(9)
-      .fillColor('#0d9488')
-      .text('OFFICIAL PAYMENT RECEIPT', { align: 'center' });
-    doc.moveDown(0.6);
+    drawClinicPdfHeader(doc, {
+      clinicName: s.clinicNameEn || 'Bethzatha Medium Clinic',
+      title: 'OFFICIAL PAYMENT RECEIPT',
+      metaRight: [
+        `Receipt #: ${s.receiptNumber}`,
+        `Invoice #: ${s.invoiceNumber}`,
+        new Date(s.paymentDate).toLocaleString(),
+      ],
+      compact: true,
+    });
 
-    doc
-      .fontSize(9)
-      .fillColor('#334155')
-      .text(`Receipt No: ${s.receiptNumber}`)
-      .text(`Invoice No: ${s.invoiceNumber}`)
-      .text(`Patient ID: ${s.patientCode}`)
-      .text(`Patient Name: ${s.patientName}`)
-      .text(`Payment Method: ${s.paymentMethod}`)
-      .text(`Payment Date: ${new Date(s.paymentDate).toLocaleString()}`)
-      .text(`Cashier: ${s.cashierName}`);
+    const left = doc.page.margins.left;
+    const right = doc.page.width - doc.page.margins.right;
+    const usableW = right - left;
 
-    doc.moveDown(0.7);
-    doc.fontSize(9).fillColor('#0f172a').text('Itemized Charges:', { underline: true });
-    doc.moveDown(0.3);
+    drawPdfInfoCard(
+      doc,
+      [
+        ['Patient', s.patientName || 'Walk-in Customer'],
+        ['Patient ID', s.patientCode || 'WALK-IN'],
+        ['Payment Method', s.paymentMethod],
+        ['Cashier', s.cashierName || '—'],
+      ],
+      { columns: 2, bg: CLINIC_PDF_COLORS.softBlue, fontSize: 7.8 }
+    );
 
-    for (const item of s.items || []) {
+    drawPdfTable(doc, {
+      headerBg: CLINIC_PDF_COLORS.navy,
+      fontSize: 7.6,
+      headerFontSize: 7.5,
+      columns: [
+        { key: 'descriptionEn', label: 'Description', flex: 2.6, bold: true },
+        { key: 'quantity', label: 'Qty', flex: 0.6, align: 'right' },
+        { key: 'unitPrice', label: `Unit (${s.currency})`, flex: 1, align: 'right' },
+        { key: 'lineTotal', label: `Total (${s.currency})`, flex: 1.1, align: 'right', bold: true },
+      ],
+      rows: (s.items || []).map((item) => ({
+        descriptionEn: item.descriptionEn,
+        quantity: item.quantity,
+        unitPrice: Number(item.unitPrice || 0).toFixed(2),
+        lineTotal: Number(item.lineTotal || 0).toFixed(2),
+      })),
+    });
+
+    const totalsY = doc.y + 4;
+    const boxW = Math.min(200, usableW * 0.58);
+    const boxX = right - boxW;
+    doc.roundedRect(boxX, totalsY, boxW, 74, 4).fillAndStroke(CLINIC_PDF_COLORS.lightGray, CLINIC_PDF_COLORS.border);
+    let ty = totalsY + 7;
+    const writeTot = (lbl, val, bold = false, color = CLINIC_PDF_COLORS.text) => {
       doc
-        .fontSize(8.5)
-        .fillColor('#1e293b')
-        .text(
-          `${item.descriptionEn}  (${item.quantity} x ${item.unitPrice.toFixed(2)}) = ${item.lineTotal.toFixed(2)} ${s.currency}`
-        );
-    }
+        .font(bold ? 'Helvetica-Bold' : 'Helvetica')
+        .fontSize(bold ? 8.8 : 7.8)
+        .fillColor(color)
+        .text(lbl, boxX + 8, ty, { width: boxW * 0.5 })
+        .text(val, boxX + boxW * 0.45, ty, { width: boxW * 0.5 - 8, align: 'right' });
+      ty += bold ? 14 : 12;
+    };
+    writeTot('Subtotal', `${Number(s.subtotalAmount).toFixed(2)} ${s.currency}`);
+    writeTot('Discount', `${Number(s.discountAmount).toFixed(2)} ${s.currency}`);
+    writeTot('Total', `${Number(s.totalAmount).toFixed(2)} ${s.currency}`, true, CLINIC_PDF_COLORS.navy);
+    writeTot('Paid Now', `${Number(s.amountPaidNow).toFixed(2)} ${s.currency}`, true, CLINIC_PDF_COLORS.emerald);
+    writeTot('Balance', `${Number(s.balanceRemaining).toFixed(2)} ${s.currency}`, false, Number(s.balanceRemaining) > 0 ? CLINIC_PDF_COLORS.red : CLINIC_PDF_COLORS.muted);
 
-    doc.moveDown(0.7);
+    doc.image(qrBuffer, left + 4, totalsY, { width: 72, height: 72 });
+    doc.y = totalsY + 86;
     doc
-      .fontSize(9)
-      .fillColor('#0f172a')
-      .text(`Subtotal: ${Number(s.subtotalAmount).toFixed(2)} ${s.currency}`)
-      .text(`Discount: ${Number(s.discountAmount).toFixed(2)} ${s.currency}`)
-      .text(`Total: ${Number(s.totalAmount).toFixed(2)} ${s.currency}`)
-      .text(`Paid Now: ${Number(s.amountPaidNow).toFixed(2)} ${s.currency}`)
-      .text(`Balance: ${Number(s.balanceRemaining).toFixed(2)} ${s.currency}`);
-
-    doc.image(qrBuffer, doc.page.width - 115, 74, { width: 78, height: 78 });
-    doc.moveDown(1);
-    doc
-      .fontSize(7.5)
-      .fillColor('#64748b')
+      .font('Helvetica-Oblique')
+      .fontSize(7.4)
+      .fillColor(CLINIC_PDF_COLORS.muted)
       .text('Thank you for choosing Bethzatha Medium Clinic.', { align: 'center' });
+
+    attachPdfFooters(doc, {
+      clinicName: s.clinicNameEn || 'Bethzatha Medium Clinic',
+      label: 'Official Payment Receipt',
+    });
     doc.end();
   });
 };

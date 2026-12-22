@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   ScanLine,
   Plus,
@@ -423,7 +424,10 @@ export default function UltrasoundTemplatesPage() {
       {/* Responsive Template Cards Grid (Desktop & Mobile friendly) */}
       {loading && templates.length === 0 ? (
         <GlassPanel>
-          <p>Loading ultrasound templates...</p>
+          <ClinicLoadingAnimation
+            variant="modal"
+            label="Loading ultrasound templates"
+          />
         </GlassPanel>
       ) : filteredTemplates.length === 0 ? (
         <GlassNotification type="info" message="No ultrasound templates matched the current filter." />

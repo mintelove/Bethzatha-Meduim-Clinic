@@ -1,5 +1,10 @@
 import TestCategory from '../models/TestCategory.js';
 import LaboratoryTestType from '../models/LaboratoryTestType.js';
+import {
+  inferInterpretationMode,
+  getDefaultWholeTestInterpretationTemplates,
+  getDefaultParameterInterpretationTemplates,
+} from '../utils/labInterpretationDefaults.js';
 
 const buildTextParam = (key, labelEn, referenceRangeText = '', unit = '') => ({
   key,
@@ -483,6 +488,25 @@ const upsertCatalogTest = async (category, testDef, codeToId, summary) => {
   const targetIncludedComponents = Array.isArray(testDef.includedComponents)
     ? testDef.includedComponents
     : [];
+  const targetInterpretationMode = inferInterpretationMode({
+    category,
+    test: { code: testDef.code, nameEn: testDef.nameEn, interpretationMode: testDef.interpretationMode },
+  });
+  const targetWholeTemplates =
+    targetInterpretationMode === 'WHOLE_TEST'
+      ? getDefaultWholeTestInterpretationTemplates({
+          category,
+          test: { code: testDef.code, nameEn: testDef.nameEn },
+        })
+      : { normal: '', commonAbnormal: '', clinicalSignificance: '', limitations: '', samplePatterns: [] };
+  const buildEnrichedParams = (rawParams = []) =>
+    rawParams.map((p) => ({
+      ...p,
+      interpretationTemplates:
+        targetInterpretationMode === 'PER_PARAMETER'
+          ? getDefaultParameterInterpretationTemplates({ param: p, category, test: testDef })
+          : { normal: '', low: '', high: '', positive: '', negative: '', abnormal: '', clinicalSignificance: '', limitations: '' },
+    }));
 
   if (!existingTest) {
     const created = await LaboratoryTestType.create({
@@ -499,7 +523,9 @@ const upsertCatalogTest = async (category, testDef, codeToId, summary) => {
       individuallySelectable: targetIndividuallySelectable,
       parentPackageId: targetParentPackageId,
       includedComponents: targetIncludedComponents,
-      parameterTemplates: testDef.parameterTemplates || [],
+      interpretationMode: targetInterpretationMode,
+      wholeTestInterpretationTemplates: targetWholeTemplates,
+      parameterTemplates: buildEnrichedParams(testDef.parameterTemplates || []),
       isActive: true,
     });
     codeToId.set(created.code, created._id);
@@ -561,8 +587,71 @@ const upsertCatalogTest = async (category, testDef, codeToId, summary) => {
     (!existingTest.parameterTemplates?.length ||
       (targetIsPackage && !sameTemplateDetails(existingTest.parameterTemplates, testDef.parameterTemplates)));
   if (shouldSyncTemplates) {
-    existingTest.parameterTemplates = testDef.parameterTemplates;
+    existingTest.parameterTemplates = buildEnrichedParams(testDef.parameterTemplates);
     dirty = true;
+  }
+  // Ensure interpretationMode and clinic-specific sample templates are persisted without overwriting staff customizations
+  if (existingTest.interpretationMode !== targetInterpretationMode) {
+    existingTest.interpretationMode = targetInterpretationMode;
+    dirty = true;
+  }
+  if (targetInterpretationMode === 'WHOLE_TEST') {
+    const wt = existingTest.wholeTestInterpretationTemplates || {};
+    const hasWhole =
+      String(wt.normal || '').trim() ||
+      String(wt.commonAbnormal || '').trim() ||
+      (Array.isArray(wt.samplePatterns) && wt.samplePatterns.length > 0);
+    if (!hasWhole) {
+      existingTest.wholeTestInterpretationTemplates = targetWholeTemplates;
+      dirty = true;
+    }
+    // Strip stray per-parameter sample templates on WHOLE_TEST entries so UI stays clean
+    const currentParams = existingTest.parameterTemplates || [];
+    if (
+      currentParams.some(
+        (p) => p.interpretationTemplates && Object.values(p.interpretationTemplates).some((v) => String(v || '').trim())
+      )
+    ) {
+      existingTest.parameterTemplates = currentParams.map((p) => {
+        const plain = typeof p.toObject === 'function' ? p.toObject() : p;
+        return {
+          ...plain,
+          interpretationTemplates: {
+            normal: '',
+            low: '',
+            high: '',
+            positive: '',
+            negative: '',
+            abnormal: '',
+            clinicalSignificance: '',
+            limitations: '',
+          },
+        };
+      });
+      dirty = true;
+    }
+  } else {
+    const currentParams = existingTest.parameterTemplates || [];
+    let paramsUpdated = false;
+    const nextParams = currentParams.map((p) => {
+      const plain = typeof p.toObject === 'function' ? p.toObject() : p;
+      const it = plain.interpretationTemplates || {};
+      const hasAny = Object.values(it).some((v) => String(v || '').trim().length > 0);
+      if (hasAny) return plain;
+      paramsUpdated = true;
+      return {
+        ...plain,
+        interpretationTemplates: getDefaultParameterInterpretationTemplates({
+          param: plain,
+          category,
+          test: testDef,
+        }),
+      };
+    });
+    if (paramsUpdated) {
+      existingTest.parameterTemplates = nextParams;
+      dirty = true;
+    }
   }
   if (dirty) {
     await existingTest.save();

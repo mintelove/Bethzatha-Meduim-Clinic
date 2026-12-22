@@ -21,6 +21,13 @@ import {
   CalendarClock,
   PackageSearch,
   TrendingUp,
+  TestTube2,
+  Microscope,
+  FileCheck2,
+  SlidersHorizontal,
+  ClipboardCheck,
+  TerminalSquare,
+  UserCog,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { GlassNotification } from '../../components/glass';
@@ -39,9 +46,12 @@ import ClinicSettingsPage from '../admin/ClinicSettingsPage';
 import BackupsPage from '../admin/BackupsPage';
 import AdvancedSearchPage from '../common/AdvancedSearchPage';
 import RolePatientDetailPage from '../common/RolePatientDetailPage';
+import { useAuth } from '../../context/AuthContext';
 
 export default function AdminDashboardShell() {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const isDeveloper = user?.role === 'DEVELOPER';
 
   const navItems = [
     { group: 'Overview', to: '/admin', label: t('nav.overview'), icon: LayoutDashboard, end: true },
@@ -81,6 +91,33 @@ export default function AdminDashboardShell() {
         { to: '/opd/appointments', label: t('nav.appointments'), icon: CalendarClock },
       ],
     },
+    {
+      group: 'Clinical & Catalogs',
+      to: '/lab',
+      label: t('nav.labDirectAccess', { defaultValue: 'Laboratory Access' }),
+      icon: FlaskConical,
+      activeNow: true,
+      toggleOnly: true,
+      children: [
+        { to: '/lab', label: 'Lab Dashboard', icon: LayoutDashboard, end: true },
+        { to: '/lab/requests', label: t('nav.labRequests'), icon: ClipboardCheck },
+        { to: '/lab/samples', label: t('nav.sampleCollection'), icon: TestTube2 },
+        { to: '/lab/results', label: t('nav.resultEntry'), icon: Microscope },
+        { to: '/lab/reports', label: t('nav.previousLabResults'), icon: FileCheck2 },
+        { to: '/lab/test-catalog', label: 'Test Types & Ranges', icon: SlidersHorizontal },
+      ],
+    },
+    ...(isDeveloper
+      ? [
+          {
+            group: 'Clinical & Catalogs',
+            to: '/reception',
+            label: 'Reception & Cashier Access',
+            icon: Users,
+            activeNow: true,
+          },
+        ]
+      : []),
     {
       group: 'Pharmacy & Finance',
       to: '/admin/store',
@@ -127,6 +164,24 @@ export default function AdminDashboardShell() {
       icon: Settings,
       activeNow: true,
     },
+    ...(isDeveloper
+      ? [
+          {
+            group: 'Administration',
+            to: '/developer',
+            label: 'Developer Diagnostics',
+            icon: TerminalSquare,
+            activeNow: true,
+          },
+        ]
+      : []),
+    {
+      group: 'Administration',
+      to: '/account',
+      label: t('nav.accountSettings', { defaultValue: 'Account Settings' }),
+      icon: UserCog,
+      activeNow: true,
+    },
     {
       group: 'Administration',
       to: '/admin/search',
@@ -140,7 +195,9 @@ export default function AdminDashboardShell() {
     <DashboardLayout
       title={t('dashboards.admin.title')}
       subtitle={t('dashboards.admin.subtitle')}
-      departmentLabel={t('roles.SYSTEM_ADMIN')}
+      departmentLabel={t(isDeveloper ? 'roles.DEVELOPER' : 'roles.SYSTEM_ADMIN', {
+        defaultValue: isDeveloper ? 'System Developer' : 'System Administrator',
+      })}
       navItems={navItems}
     >
       <Routes>

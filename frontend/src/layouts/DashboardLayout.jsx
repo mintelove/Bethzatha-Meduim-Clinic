@@ -29,7 +29,7 @@ export function MainLayout({
   const { user, logout } = useAuth();
   const workspace = (() => {
     const seg = (location.pathname || '').split('/')[1] || '';
-    return ['admin', 'reception', 'opd', 'lab'].includes(seg) ? seg : 'admin';
+    return ['admin', 'reception', 'opd', 'lab', 'developer'].includes(seg) ? seg : 'admin';
   })();
   const { theme, toggleTheme } = useTheme();
   const socketCtx = useSocket();
@@ -49,6 +49,7 @@ export function MainLayout({
 
   const roleSearchBase = {
     SYSTEM_ADMIN: '/admin/search',
+    DEVELOPER: '/admin/search',
     RECEPTIONIST: '/reception/search',
     OPD_DOCTOR: '/opd/search',
     LABORATORY: '/lab/search',
@@ -58,6 +59,7 @@ export function MainLayout({
     RECEPTIONIST: 'Search patient (name, phone, ID) to reactivate or view...',
     OPD_DOCTOR: 'Search patient (name, phone, ID) to consult or view...',
     SYSTEM_ADMIN: 'Global patient search (name, phone, ID)...',
+    DEVELOPER: 'Global patient search (name, phone, ID)...',
     LABORATORY: 'Search patient (name, phone, ID)...',
   }[user?.role] || 'Global patient search...';
 
@@ -177,7 +179,7 @@ export function MainLayout({
 
       const role = user?.role;
       const isLab = role === 'LABORATORY';
-      const isAdmin = role === 'SYSTEM_ADMIN';
+      const isAdmin = role === 'SYSTEM_ADMIN' || role === 'DEVELOPER';
       const currentPath = locationPathRef.current || '';
       const doctorRef = payload.orderedByDoctorId || payload.requestedBy || null;
 
@@ -342,7 +344,7 @@ export function MainLayout({
     };
     const handleUltrasoundReportReady = (payload = {}) => {
       triggerRingAndRefresh();
-      if (user?.role === 'OPD_DOCTOR' || user?.role === 'SYSTEM_ADMIN') {
+      if (user?.role === 'OPD_DOCTOR' || user?.role === 'SYSTEM_ADMIN' || user?.role === 'DEVELOPER') {
         showTransferSuccess({
           title: 'ULTRASOUND REPORT READY FOR REVIEW!',
           description: `${payload.patientName || 'Patient'} · ${payload.examinationType || 'Ultrasound'} (${payload.reportNumber || 'Finalized'}) is ready in consultation.`,
@@ -468,6 +470,7 @@ export function MainLayout({
           onChangeLanguage={persistLanguage}
           onOpenMobileMenu={() => setMobileOpen((prev) => !prev)}
           onLogout={handleLogout}
+          onOpenAccount={() => navigate('/account')}
           notificationCount={unreadCount}
           bellRinging={bellRinging}
           notificationsOpen={notificationsOpen}
@@ -576,6 +579,7 @@ export function MainLayout({
             notifications: t('common.notifications'),
             openMenu: t('common.openMenu'),
             logout: t('common.logout'),
+            accountSettings: t('nav.accountSettings', { defaultValue: 'Account Settings' }),
           }}
         />
 

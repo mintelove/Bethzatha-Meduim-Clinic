@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, BellRing, Check, Clock, Sparkles, UserCheck } from 'lucide-react';
 import { GlassButton, GlassPanel, GlassToast } from '../glass';
+import TransferReasonHighlight from '../common/TransferReasonHighlight';
+import { formatExactCurrency, resolveTransferDisplayInfo } from '../../utils/transferHighlight';
 import { transferService } from '../../services/transfer.service';
 import { useSocket } from '../../context/SocketContext';
 
@@ -105,9 +107,21 @@ export default function NewPatientArrivalsSection({
     const handleArrived = (payload) => {
       const tr = payload?.transfer;
       if (tr) {
+        const info = resolveTransferDisplayInfo(tr);
+        const toastDetails = [];
+        if (info.isPaymentRequired && info.exactAmount != null && info.exactAmount > 0) {
+          toastDetails.push({
+            label: 'PAYMENT REQUIRED',
+            value: formatExactCurrency(info.exactAmount, info.currency),
+          });
+        }
         setLiveToast({
-          title: 'NEW PATIENT – JUST ARRIVED',
+          title: info.isPaymentRequired
+            ? 'PAYMENT TRANSFER – JUST ARRIVED'
+            : 'NEW PATIENT – JUST ARRIVED',
           message: `${tr.patientId?.fullName || 'Patient'} (${tr.patientId?.patientCode || ''}) · ${tr.fromDepartment} → ${tr.toDepartment} · ${tr.reason}`,
+          details: toastDetails,
+          type: info.isPaymentRequired ? 'warning' : 'info',
           transfer: tr,
         });
       }
@@ -159,9 +173,10 @@ export default function NewPatientArrivalsSection({
     <>
       <GlassToast
         isOpen={Boolean(liveToast)}
-        type="info"
+        type={liveToast?.type || 'info'}
         title={liveToast?.title}
         message={liveToast?.message}
+        details={liveToast?.details || []}
         onClose={() => setLiveToast(null)}
         action={
           liveToast?.transfer
@@ -298,9 +313,13 @@ export default function NewPatientArrivalsSection({
                     </div>
                   </div>
 
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-primary)', background: 'var(--glass-bg)', padding: '0.42rem 0.6rem', borderRadius: 'var(--radius-sm)' }}>
-                    <strong>Reason:</strong> {item.reason}
-                  </div>
+                  <TransferReasonHighlight
+                    transfer={item}
+                    compact
+                    showRoute={false}
+                    showStatus={false}
+                    showLockedHint={Boolean(item.isPaymentLocked || (item.workflowStatus === 'PENDING_PAYMENT' && item.authoritativeAmount > 0))}
+                  />
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.15rem' }}>
                     <GlassButton
@@ -360,8 +379,27 @@ export default function NewPatientArrivalsSection({
                   <strong>{mv.patientId?.fullName || 'Patient'}</strong>
                   <code>{mv.patientId?.patientCode}</code>
                   <span style={{ color: 'var(--text-muted)' }}>
-                    {mv.fromDepartment} → {mv.toDepartment} · {mv.reason}
+                    {mv.fromDepartment} → {mv.toDepartment} ·
                   </span>
+                  <span
+                    style={{
+                      fontWeight: 800,
+                      color:
+                        mv.isPaymentRequired || mv.workflowStatus === 'PENDING_PAYMENT'
+                          ? 'var(--transfer-pay-color)'
+                          : 'var(--text-primary)',
+                    }}
+                  >
+                    {mv.reason}
+                  </span>
+                  {mv.isPaymentRequired && mv.authoritativeAmount > 0 && (
+                    <span
+                      className="transfer-payment-required tabular-nums"
+                      style={{ fontSize: '0.74rem' }}
+                    >
+                      PAYMENT REQUIRED: {formatExactCurrency(mv.authoritativeAmount, mv.currency || 'ETB')}
+                    </span>
+                  )}
                 </div>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-muted)' }}>
                   <Clock size={12} />

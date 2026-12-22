@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   Search,
   CalendarClock,
@@ -375,7 +376,10 @@ export default function OpdPatientHistoryPage() {
         </div>
 
         {loadingRecords ? (
-          <p style={{ color: 'var(--text-muted)' }}>{t('common.loading')}</p>
+          <ClinicLoadingAnimation
+            variant="modal"
+            label="Loading medical history records"
+          />
         ) : historyRecords.length === 0 ? (
           <p style={{ color: 'var(--text-muted)', padding: '0.75rem 0' }}>
             No medical history records match the selected date filter and search.
@@ -472,7 +476,10 @@ export default function OpdPatientHistoryPage() {
 
       {loadingHistory && (
         <GlassPanel>
-          <p style={{ color: 'var(--text-muted)' }}>{t('common.loading')}</p>
+          <ClinicLoadingAnimation
+            variant="modal"
+            label="Loading patient medical history"
+          />
         </GlassPanel>
       )}
 

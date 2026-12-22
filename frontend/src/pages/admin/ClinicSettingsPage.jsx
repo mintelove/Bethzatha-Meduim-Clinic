@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Save, Plus, X, ScanLine } from 'lucide-react';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
+import {
+  Save,
+  Plus,
+  X,
+  ScanLine,
+  Settings,
+  AlertTriangle,
+  TerminalSquare,
+  FlaskConical,
+  DatabaseBackup,
+  UserCog,
+} from 'lucide-react';
 import {
   GlassPanel,
   GlassButton,
@@ -12,10 +24,38 @@ import {
 import { adminService } from '../../services/admin.service';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
+import ResetDataPanel from '../../components/admin/ResetDataPanel';
+import DeveloperAccessPanel from '../../components/admin/DeveloperAccessPanel';
+import LabQuickAccessPanel from '../../components/admin/LabQuickAccessPanel';
+import { useAuth } from '../../context/AuthContext';
+
+const BASE_SETTINGS_TABS = [
+  { key: 'config', label: 'Clinic Config', icon: Settings },
+  { key: 'reset', label: 'Reset & Data Management', icon: AlertTriangle, danger: true },
+  { key: 'lab', label: 'Lab Quick Access', icon: FlaskConical },
+  { key: 'backups', label: 'Backup & Restore', icon: DatabaseBackup },
+];
 
 export default function ClinicSettingsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isDeveloper = user?.role === 'DEVELOPER';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab') || 'config';
+  const activeTab = !isDeveloper && requestedTab === 'developer' ? 'config' : requestedTab;
+
+  const settingsTabs = isDeveloper
+    ? [
+        ...BASE_SETTINGS_TABS.slice(0, 2),
+        { key: 'developer', label: 'Developer Access', icon: TerminalSquare },
+        ...BASE_SETTINGS_TABS.slice(2),
+      ]
+    : BASE_SETTINGS_TABS;
+
+  const setActiveTab = (key) => {
+    setSearchParams({ tab: key });
+  };
 
   const [form, setForm] = useState(null);
   const [newExamType, setNewExamType] = useState('');
@@ -95,7 +135,11 @@ export default function ClinicSettingsPage() {
   if (loading && !form) {
     return (
       <GlassPanel>
-        <p>{t('common.loading')}</p>
+        <ClinicLoadingAnimation
+          variant="page"
+          label="Loading clinic settings"
+          subtitle="Bethzatha Medium Clinic · Administration"
+        />
       </GlassPanel>
     );
   }
@@ -117,14 +161,68 @@ export default function ClinicSettingsPage() {
       <PageHeader
         breadcrumb={[t('roles.SYSTEM_ADMIN'), t('nav.settings')]}
         title="Clinic Configuration & Settings"
-        description="Configure clinic identity, logo, currency, timezone, receipt & lab formatting, Patient ID prefix, appointments, and financial controls."
+        description={
+          isDeveloper
+            ? 'Manage clinic identity, pricing, Reset & Data Management, Developer Access, Direct Lab Access, and Backup/Restore.'
+            : 'Manage clinic identity, pricing, Reset & Data Management, Direct Lab Access, and Backup/Restore.'
+        }
+        actions={
+          <GlassButton size="sm" variant="secondary" leftIcon={<UserCog size={14} />} onClick={() => navigate('/account')}>
+            My Account Settings
+          </GlassButton>
+        }
       />
 
-      {feedback && (
+      <GlassPanel style={{ padding: '0.6rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }} role="tablist" aria-label="Settings sections">
+          {settingsTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.key;
+            return (
+              <GlassButton
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                size="sm"
+                variant={isActive ? (tab.danger ? 'danger' : 'primary') : 'ghost'}
+                leftIcon={<Icon size={14} />}
+                onClick={() => setActiveTab(tab.key)}
+              >
+                {tab.label}
+              </GlassButton>
+            );
+          })}
+        </div>
+      </GlassPanel>
+
+      {activeTab === 'reset' && <ResetDataPanel />}
+      {isDeveloper && activeTab === 'developer' && <DeveloperAccessPanel />}
+      {activeTab === 'lab' && <LabQuickAccessPanel />}
+      {activeTab === 'backups' && (
+        <GlassPanel>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <div>
+              <h3 style={{ fontSize: '1.02rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <DatabaseBackup size={18} style={{ color: 'var(--accent-primary)' }} />
+                <span>Database Backup, Export & Restore</span>
+              </h3>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
+                Export full MongoDB EJSON snapshots (.json.gz), styled Excel workbooks (.xlsx), or PDF summary reports. Restore with Merge or Overwrite modes using live preview and double Admin password protection.
+              </p>
+            </div>
+            <GlassButton size="sm" leftIcon={<DatabaseBackup size={14} />} onClick={() => navigate('/admin/backups')}>
+              Open Backup & Restore Center
+            </GlassButton>
+          </div>
+        </GlassPanel>
+      )}
+
+      {activeTab === 'config' && feedback && (
         <GlassNotification type={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />
       )}
 
-      <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {activeTab === 'config' && <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         <GlassPanel>
           <h3 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.75rem' }}>Identity & Branding</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
@@ -358,7 +456,7 @@ export default function ClinicSettingsPage() {
             </GlassButton>
           </div>
         </GlassPanel>
-      </form>
+      </form>}
     </PageContent>
   );
 }

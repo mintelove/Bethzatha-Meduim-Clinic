@@ -27,6 +27,16 @@ import {
 import { labService } from '../../services/lab.service';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
+import {
+  ParameterReferenceRangeEditor,
+  InterpretationConfigAndPreview,
+} from '../../components/lab/TestConfigSections';
+import {
+  inferInterpretationMode,
+  getDefaultWholeTestInterpretationTemplates,
+  getDefaultParameterInterpretationTemplates,
+  emptyParamInterpretationTemplate,
+} from '../../utils/labInterpretationDefaults';
 
 const SAMPLE_TYPES = [
   { value: 'BLOOD', label: 'BLOOD' },
@@ -50,8 +60,9 @@ const ACCENT_COLORS = [
   { value: 'sky', label: 'Sky' },
 ];
 
-export default function LabCatalogPage() {
+export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
   const { t } = useTranslation();
+  const isLabStaff = roleMode === 'LABORATORY';
 
   const [catalog, setCatalog] = useState({ categories: [], tests: [] });
   const [loading, setLoading] = useState(true);
@@ -95,14 +106,21 @@ export default function LabCatalogPage() {
     individuallySelectable: true,
     parentPackageId: '',
     includedComponents: [],
+    interpretationMode: 'PER_PARAMETER',
+    wholeTestInterpretationTemplates: getDefaultWholeTestInterpretationTemplates({}),
     parameterTemplates: [
       {
         key: 'result',
         labelEn: 'Result',
         unit: '',
         referenceRangeText: '',
+        qualitativeReference: '',
         minNormal: '',
         maxNormal: '',
+        criticalMin: '',
+        criticalMax: '',
+        sexRanges: [],
+        interpretationTemplates: emptyParamInterpretationTemplate(),
         inputType: 'TEXT',
       },
     ],
@@ -276,12 +294,14 @@ export default function LabCatalogPage() {
       filterCategoryId !== 'ALL'
         ? filterCategoryId
         : catalog.categories.find((c) => c.isActive)?._id || catalog.categories[0]?._id || '';
+    const defaultCat = (catalog.categories || []).find((c) => c._id === defaultCatId) || null;
+    const defaultMode = inferInterpretationMode({ category: defaultCat });
     setTestForm({
       code: '',
       categoryId: defaultCatId,
       nameEn: '',
       nameAm: '',
-      sampleType: 'BLOOD',
+      sampleType: defaultCat?.departmentType === 'RADIOLOGY' ? 'IMAGING' : 'BLOOD',
       price: '',
       turnaroundMinutes: 30,
       sortOrder: 10,
@@ -291,14 +311,21 @@ export default function LabCatalogPage() {
       individuallySelectable: true,
       parentPackageId: '',
       includedComponents: [],
+      interpretationMode: defaultMode,
+      wholeTestInterpretationTemplates: getDefaultWholeTestInterpretationTemplates({ category: defaultCat }),
       parameterTemplates: [
         {
           key: 'result',
           labelEn: 'Result',
           unit: '',
           referenceRangeText: '',
+          qualitativeReference: '',
           minNormal: '',
           maxNormal: '',
+          criticalMin: '',
+          criticalMax: '',
+          sexRanges: [],
+          interpretationTemplates: getDefaultParameterInterpretationTemplates({ category: defaultCat }),
           inputType: 'TEXT',
         },
       ],
@@ -309,6 +336,14 @@ export default function LabCatalogPage() {
   const openEditTest = (test) => {
     setEditingTest(test);
     setComponentInput('');
+    const catObj =
+      (catalog.categories || []).find((c) => c._id === (test.categoryId?._id || test.categoryId)) ||
+      test.categoryId ||
+      null;
+    const mode = inferInterpretationMode({ category: catObj, test });
+    const rawWhole = test.wholeTestInterpretationTemplates || {};
+    const hasWhole =
+      rawWhole.normal || rawWhole.commonAbnormal || rawWhole.clinicalSignificance || rawWhole.limitations;
     setTestForm({
       code: test.code,
       categoryId: test.categoryId?._id || test.categoryId || '',
@@ -326,16 +361,38 @@ export default function LabCatalogPage() {
       includedComponents: Array.isArray(test.resolvedIncludedComponents) && test.resolvedIncludedComponents.length > 0
         ? test.resolvedIncludedComponents
         : test.includedComponents || [],
+      interpretationMode: mode,
+      wholeTestInterpretationTemplates: hasWhole
+        ? rawWhole
+        : getDefaultWholeTestInterpretationTemplates({ category: catObj, test }),
       parameterTemplates: test.parameterTemplates?.length
-        ? test.parameterTemplates
+        ? test.parameterTemplates.map((p) => {
+            const cur = p.interpretationTemplates || {};
+            const hasCur = Object.values(cur).some((v) => String(v || '').trim().length > 0);
+            return {
+              ...p,
+              qualitativeReference: p.qualitativeReference || '',
+              criticalMin: p.criticalMin ?? '',
+              criticalMax: p.criticalMax ?? '',
+              sexRanges: Array.isArray(p.sexRanges) ? p.sexRanges : [],
+              interpretationTemplates: hasCur
+                ? cur
+                : getDefaultParameterInterpretationTemplates({ param: p, category: catObj, test }),
+            };
+          })
         : [
             {
               key: 'result',
               labelEn: 'Result',
               unit: '',
               referenceRangeText: '',
+              qualitativeReference: '',
               minNormal: '',
               maxNormal: '',
+              criticalMin: '',
+              criticalMax: '',
+              sexRanges: [],
+              interpretationTemplates: getDefaultParameterInterpretationTemplates({ category: catObj, test }),
               inputType: 'TEXT',
             },
           ],
@@ -347,9 +404,12 @@ export default function LabCatalogPage() {
     e.preventDefault();
     setSaving(true);
     try {
+      const toNullNum = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
       const payload = {
         ...testForm,
-        price: testForm.price === '' || testForm.price === null ? null : Number(testForm.price),
+        ...(isLabStaff
+          ? {}
+          : { price: testForm.price === '' || testForm.price === null ? null : Number(testForm.price) }),
         turnaroundMinutes: Number(testForm.turnaroundMinutes || 30),
         sortOrder: Number(testForm.sortOrder || 100),
         isPackage: Boolean(testForm.isPackage),
@@ -358,12 +418,35 @@ export default function LabCatalogPage() {
         includedComponents: testForm.isPackage
           ? testForm.includedComponents.map((c) => c.trim()).filter(Boolean)
           : [],
+        interpretationMode: testForm.interpretationMode,
+        wholeTestInterpretationTemplates: testForm.wholeTestInterpretationTemplates,
         parameterTemplates: testForm.parameterTemplates.map((p) => ({
           ...p,
-          minNormal: p.minNormal === '' || p.minNormal == null ? null : Number(p.minNormal),
-          maxNormal: p.maxNormal === '' || p.maxNormal == null ? null : Number(p.maxNormal),
+          minNormal: toNullNum(p.minNormal),
+          maxNormal: toNullNum(p.maxNormal),
+          criticalMin: toNullNum(p.criticalMin),
+          criticalMax: toNullNum(p.criticalMax),
+          qualitativeReference: p.qualitativeReference || '',
+          sexRanges: (p.sexRanges || []).map((sr) => ({
+            ...sr,
+            sex: sr.sex || 'ANY',
+            ageGroup: sr.ageGroup || 'ALL',
+            isPregnant: Boolean(sr.isPregnant),
+            minAge: toNullNum(sr.minAge),
+            maxAge: toNullNum(sr.maxAge),
+            minNormal: toNullNum(sr.minNormal),
+            maxNormal: toNullNum(sr.maxNormal),
+            criticalMin: toNullNum(sr.criticalMin),
+            criticalMax: toNullNum(sr.criticalMax),
+            qualitativeReference: sr.qualitativeReference || '',
+            referenceRangeText: sr.referenceRangeText || '',
+          })),
+          interpretationTemplates: p.interpretationTemplates || {},
         })),
       };
+      if (isLabStaff) {
+        delete payload.price;
+      }
 
       if (editingTest) {
         await labService.updateTestType(editingTest._id, payload);
@@ -410,13 +493,19 @@ export default function LabCatalogPage() {
   return (
     <PageContent>
       <PageHeader
-        title="Laboratory & Radiology Catalog"
-        subtitle="Configure Betezata test categories, individual tests, pricing, and diagnostic report templates"
+        title={isLabStaff ? 'Test Types, Reference Ranges & Interpretation' : 'Laboratory & Radiology Catalog'}
+        subtitle={
+          isLabStaff
+            ? 'Manage reference ranges (gender, age, pregnancy, qualitative) and editable clinical interpretation templates for Lab & Radiology tests'
+            : 'Configure Betezata test categories, individual tests, pricing, reference ranges, and clinical interpretation templates'
+        }
         actions={
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <GlassButton size="sm" variant="secondary" leftIcon={<Plus size={14} />} onClick={openCreateCategory}>
-              Add Category
-            </GlassButton>
+            {!isLabStaff && (
+              <GlassButton size="sm" variant="secondary" leftIcon={<Plus size={14} />} onClick={openCreateCategory}>
+                Add Category
+              </GlassButton>
+            )}
             <GlassButton size="sm" leftIcon={<Plus size={14} />} onClick={openCreateTest}>
               Add Test
             </GlassButton>
@@ -508,26 +597,28 @@ export default function LabCatalogPage() {
                       <code>{cat.code}</code> · {cnt.active} active / {cnt.total} total
                     </div>
                   </button>
-                  <div style={{ display: 'flex', gap: '0.2rem' }}>
-                    <GlassButton
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      title="Edit Category"
-                      onClick={() => openEditCategory(cat)}
-                    >
-                      <Edit3 size={13} />
-                    </GlassButton>
-                    <GlassButton
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      title="Delete Empty Category"
-                      onClick={() => handleDeleteCategory(cat)}
-                    >
-                      <Trash2 size={13} />
-                    </GlassButton>
-                  </div>
+                  {!isLabStaff && (
+                    <div style={{ display: 'flex', gap: '0.2rem' }}>
+                      <GlassButton
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        title="Edit Category"
+                        onClick={() => openEditCategory(cat)}
+                      >
+                        <Edit3 size={13} />
+                      </GlassButton>
+                      <GlassButton
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        title="Delete Empty Category"
+                        onClick={() => handleDeleteCategory(cat)}
+                      >
+                        <Trash2 size={13} />
+                      </GlassButton>
+                    </div>
+                  )}
                 </div>
               </GlassCard>
             );
@@ -728,14 +819,16 @@ export default function LabCatalogPage() {
                   >
                     <Power size={13} />
                   </GlassButton>
-                  <GlassButton
-                    size="sm"
-                    variant="ghost"
-                    title="Delete Unused Test"
-                    onClick={() => handleDeleteTest(r)}
-                  >
-                    <Trash2 size={13} />
-                  </GlassButton>
+                  {!isLabStaff && (
+                    <GlassButton
+                      size="sm"
+                      variant="ghost"
+                      title="Delete Unused Test"
+                      onClick={() => handleDeleteTest(r)}
+                    >
+                      <Trash2 size={13} />
+                    </GlassButton>
+                  )}
                 </div>
               ),
             },
@@ -859,7 +952,9 @@ export default function LabCatalogPage() {
             />
             <GlassInput
               label={
-                testForm.isPackage
+                isLabStaff
+                  ? 'Price (ETB — Managed by Admin)'
+                  : testForm.isPackage
                   ? 'Package Price (ETB)'
                   : testForm.individuallySelectable === false
                   ? 'Price (ETB — 0 when included in package)'
@@ -867,9 +962,14 @@ export default function LabCatalogPage() {
               }
               type="number"
               min="0"
-              placeholder="Unconfigured (null)"
+              disabled={isLabStaff}
+              readOnly={isLabStaff}
+              placeholder={isLabStaff ? 'Admin configured' : 'Unconfigured (null)'}
               value={testForm.price}
-              onChange={(e) => setTestForm((p) => ({ ...p, price: e.target.value }))}
+              onChange={(e) => {
+                if (isLabStaff) return;
+                setTestForm((p) => ({ ...p, price: e.target.value }));
+              }}
             />
           </div>
 
@@ -1043,14 +1143,15 @@ export default function LabCatalogPage() {
           </div>
 
           <div style={{ borderTop: '1px solid var(--glass-border)', paddingTop: '0.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-              <strong style={{ fontSize: '0.9rem' }}>Result Parameters / Reference Ranges</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.45rem' }}>
+              <strong style={{ fontSize: '0.92rem' }}>Reference Range Configuration (Per Parameter)</strong>
               <GlassButton
                 type="button"
                 size="sm"
                 variant="secondary"
                 leftIcon={<Plus size={13} />}
-                onClick={() =>
+                onClick={() => {
+                  const catObj = (catalog.categories || []).find((c) => c._id === testForm.categoryId) || null;
                   setTestForm((p) => ({
                     ...p,
                     parameterTemplates: [
@@ -1060,93 +1161,58 @@ export default function LabCatalogPage() {
                         labelEn: '',
                         unit: '',
                         referenceRangeText: '',
+                        qualitativeReference: '',
                         minNormal: '',
                         maxNormal: '',
+                        criticalMin: '',
+                        criticalMax: '',
+                        sexRanges: [],
+                        interpretationTemplates: getDefaultParameterInterpretationTemplates({
+                          category: catObj,
+                          test: { code: p.code, nameEn: p.nameEn, sampleType: p.sampleType },
+                        }),
                         inputType: 'NUMBER',
                       },
                     ],
-                  }))
-                }
+                  }));
+                }}
               >
                 Add Parameter
               </GlassButton>
             </div>
 
-            {testForm.parameterTemplates.map((prm, idx) => (
-              <div
-                key={idx}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1.2fr 0.7fr 1.1fr auto',
-                  gap: '0.5rem',
-                  marginBottom: '0.5rem',
-                  alignItems: 'end',
-                }}
-              >
-                <GlassInput
-                  label="Key"
-                  value={prm.key}
-                  onChange={(e) =>
+            {testForm.parameterTemplates.map((prm, idx) => {
+              const catObj = (catalog.categories || []).find((c) => c._id === testForm.categoryId) || null;
+              return (
+                <ParameterReferenceRangeEditor
+                  key={idx}
+                  prm={prm}
+                  idx={idx}
+                  interpretationMode={testForm.interpretationMode}
+                  category={catObj}
+                  testMeta={{ code: testForm.code, nameEn: testForm.nameEn, sampleType: testForm.sampleType }}
+                  onChangeParam={(i, nextParam) =>
                     setTestForm((p) => ({
                       ...p,
-                      parameterTemplates: p.parameterTemplates.map((x, i) =>
-                        i === idx ? { ...x, key: e.target.value } : x
-                      ),
+                      parameterTemplates: p.parameterTemplates.map((x, j) => (j === i ? nextParam : x)),
+                    }))
+                  }
+                  onRemoveParam={(i) =>
+                    setTestForm((p) => ({
+                      ...p,
+                      parameterTemplates: p.parameterTemplates.filter((_, j) => j !== i),
                     }))
                   }
                 />
-                <GlassInput
-                  label="Label"
-                  value={prm.labelEn}
-                  onChange={(e) =>
-                    setTestForm((p) => ({
-                      ...p,
-                      parameterTemplates: p.parameterTemplates.map((x, i) =>
-                        i === idx ? { ...x, labelEn: e.target.value } : x
-                      ),
-                    }))
-                  }
-                />
-                <GlassInput
-                  label="Unit"
-                  value={prm.unit}
-                  onChange={(e) =>
-                    setTestForm((p) => ({
-                      ...p,
-                      parameterTemplates: p.parameterTemplates.map((x, i) =>
-                        i === idx ? { ...x, unit: e.target.value } : x
-                      ),
-                    }))
-                  }
-                />
-                <GlassInput
-                  label="Ref Range"
-                  value={prm.referenceRangeText}
-                  onChange={(e) =>
-                    setTestForm((p) => ({
-                      ...p,
-                      parameterTemplates: p.parameterTemplates.map((x, i) =>
-                        i === idx ? { ...x, referenceRangeText: e.target.value } : x
-                      ),
-                    }))
-                  }
-                />
-                <GlassButton
-                  type="button"
-                  size="sm"
-                  variant="danger"
-                  onClick={() =>
-                    setTestForm((p) => ({
-                      ...p,
-                      parameterTemplates: p.parameterTemplates.filter((_, i) => i !== idx),
-                    }))
-                  }
-                >
-                  <Trash2 size={13} />
-                </GlassButton>
-              </div>
-            ))}
+              );
+            })}
           </div>
+
+          <InterpretationConfigAndPreview
+            testForm={testForm}
+            setTestForm={setTestForm}
+            category={(catalog.categories || []).find((c) => c._id === testForm.categoryId) || null}
+          />
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
             <GlassButton type="button" variant="ghost" onClick={() => setTestModalOpen(false)}>

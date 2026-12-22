@@ -4,6 +4,7 @@ import {
   refresh,
   logout,
   changePassword,
+  changeUsername,
   getMe,
   updatePreferences,
 } from '../controllers/auth.controller.js';
@@ -16,6 +17,7 @@ import {
 import {
   loginSchema,
   changePasswordSchema,
+  changeUsernameSchema,
   updatePreferencesSchema,
 } from '../validators/auth.validator.js';
 
@@ -29,6 +31,12 @@ router.post(
   authenticatePasswordChange,
   validate(changePasswordSchema),
   changePassword
+);
+router.post(
+  '/change-username',
+  authenticate,
+  validate(changeUsernameSchema),
+  changeUsername
 );
 router.get('/me', authenticatePasswordChange, getMe);
 router.patch(

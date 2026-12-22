@@ -162,4 +162,52 @@ export const listUltrasoundTemplatesQuerySchema = z.object({
   status: z.enum(['ALL', 'ACTIVE', 'INACTIVE']).optional().default('ALL'),
 });
 
+export const executeDataResetSchema = z.object({
+  categories: z
+    .array(
+      z.enum([
+        'FINANCIAL_TRANSACTIONS',
+        'PATIENT_RECORDS',
+        'MEDICAL_HISTORY',
+        'LABORATORY_HISTORY',
+        'STOCK_QUANTITIES',
+        'LOGIN_ACTIVITY',
+      ])
+    )
+    .min(1, 'Select at least one category to reset.'),
+  stockResetMode: z.enum(['ZERO', 'RESTORE_INITIAL']).optional().default('ZERO'),
+  password: z.string().min(1, 'Administrative password is required.'),
+  confirmPassword: z.string().min(1, 'Confirm administrative password is required.'),
+  confirmedDestructive: z.boolean().refine((v) => v === true, {
+    message: 'You must explicitly confirm this reset action.',
+  }),
+});
+
+export const toggleDeveloperAccessSchema = z.object({
+  isActive: z.boolean(),
+});
+
+export const restorePreviewSchema = z.object({
+  mode: z.enum(['MERGE', 'OVERWRITE']).optional().default('MERGE'),
+  conflictPolicy: z.enum(['SKIP', 'UPDATE']).optional().default('SKIP'),
+});
+
+export const restorePreviewUploadSchema = restorePreviewSchema.extend({
+  fileName: z.string().trim().max(200).optional(),
+  archiveBase64: z.string().min(10, 'Uploaded backup archive content is required.'),
+});
+
+export const restoreExecuteSchema = z.object({
+  mode: z.enum(['MERGE', 'OVERWRITE']).optional().default('MERGE'),
+  conflictPolicy: z.enum(['SKIP', 'UPDATE']).optional().default('SKIP'),
+  password: z.string().optional().default(''),
+  confirmPassword: z.string().optional().default(''),
+  confirmedDestructive: z.boolean().optional().default(false),
+});
+
+export const restoreExecuteUploadSchema = restoreExecuteSchema.extend({
+  fileName: z.string().trim().max(200).optional(),
+  archiveBase64: z.string().min(10, 'Uploaded backup archive content is required.'),
+});
+
 export const defaultMethodsFallback = DEFAULT_PAYMENT_METHODS;

@@ -5,6 +5,8 @@ import AdminDashboardShell from '../pages/dashboards/AdminDashboardShell';
 import ReceptionDashboardShell from '../pages/dashboards/ReceptionDashboardShell';
 import OpdDashboardShell from '../pages/dashboards/OpdDashboardShell';
 import LabDashboardShell from '../pages/dashboards/LabDashboardShell';
+import DeveloperDashboardShell from '../pages/dashboards/DeveloperDashboardShell';
+import AccountSettingsPage from '../pages/common/AccountSettingsPage';
 import ProtectedRoute, { RouteSessionLoader } from './ProtectedRoute';
 import { useAuth, ROLE_HOME_PATHS } from '../context/AuthContext';
 
@@ -25,20 +27,34 @@ export default function AppRoutes() {
         <Route path="/change-password" element={<ForceChangePasswordPage />} />
       </Route>
 
-      <Route element={<ProtectedRoute allowedRoles={['SYSTEM_ADMIN']} />}>
+      <Route element={<ProtectedRoute allowedRoles={['SYSTEM_ADMIN', 'DEVELOPER']} />}>
         <Route path="/admin/*" element={<AdminDashboardShell />} />
       </Route>
 
-      <Route element={<ProtectedRoute allowedRoles={['RECEPTIONIST']} />}>
+      <Route element={<ProtectedRoute allowedRoles={['RECEPTIONIST', 'SYSTEM_ADMIN', 'DEVELOPER']} />}>
         <Route path="/reception/*" element={<ReceptionDashboardShell />} />
       </Route>
 
-      <Route element={<ProtectedRoute allowedRoles={['OPD_DOCTOR', 'SYSTEM_ADMIN']} />}>
+      <Route element={<ProtectedRoute allowedRoles={['OPD_DOCTOR', 'SYSTEM_ADMIN', 'DEVELOPER']} />}>
         <Route path="/opd/*" element={<OpdDashboardShell />} />
       </Route>
 
-      <Route element={<ProtectedRoute allowedRoles={['LABORATORY']} />}>
+      <Route element={<ProtectedRoute allowedRoles={['LABORATORY', 'SYSTEM_ADMIN', 'DEVELOPER']} />}>
         <Route path="/lab/*" element={<LabDashboardShell />} />
+      </Route>
+
+      <Route element={<ProtectedRoute allowedRoles={['DEVELOPER']} />}>
+        <Route path="/developer/*" element={<DeveloperDashboardShell />} />
+      </Route>
+
+      <Route
+        element={
+          <ProtectedRoute
+            allowedRoles={['SYSTEM_ADMIN', 'OPD_DOCTOR', 'LABORATORY', 'RECEPTIONIST', 'DEVELOPER']}
+          />
+        }
+      >
+        <Route path="/account" element={<AccountSettingsPage />} />
       </Route>
 
       <Route path="*" element={<HomeRedirect />} />

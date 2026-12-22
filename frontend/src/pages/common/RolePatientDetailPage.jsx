@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
   ArrowLeft,
   Clock,
@@ -413,9 +414,11 @@ export default function RolePatientDetailPage() {
     return (
       <PageContent>
         <GlassPanel>
-          <p style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-            Loading role-authorized patient records...
-          </p>
+          <ClinicLoadingAnimation
+            variant="page"
+            label="Loading authorized patient records"
+            subtitle="Bethzatha Medium Clinic"
+          />
         </GlassPanel>
       </PageContent>
     );

@@ -304,7 +304,7 @@ export const buildPatientActivityTimeline = async (
   patientId,
   { viewerRole = ROLES.SYSTEM_ADMIN, limit = 60 } = {}
 ) => {
-  const isClinical = viewerRole === ROLES.OPD_DOCTOR || viewerRole === ROLES.SYSTEM_ADMIN;
+  const isClinical = [ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(viewerRole);
   const isLab = viewerRole === ROLES.LABORATORY;
   const isReception = viewerRole === ROLES.RECEPTIONIST;
 
@@ -325,7 +325,7 @@ export const buildPatientActivityTimeline = async (
       .populate('registeredBy', 'username displayName role')
       .populate('assignedDoctorId', 'username displayName role')
       .lean(),
-    isReception || viewerRole === ROLES.SYSTEM_ADMIN
+    isReception || [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(viewerRole)
       ? Payment.find({ patientId, status: 'COMPLETED' })
           .sort({ collectedAt: -1 })
           .limit(30)
@@ -709,8 +709,8 @@ export const enrichPatientsWithStatusAndActivity = async (patients = [], actorRo
   const todayBucket = getClinicTodayBucket();
   const patientIds = patients.map((p) => p._id);
   const now = new Date();
-  const isFinancialVisible = [ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN].includes(actorRole);
-  const isLabVisible = [ROLES.LABORATORY, ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN].includes(actorRole);
+  const isFinancialVisible = [ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actorRole);
+  const isLabVisible = [ROLES.LABORATORY, ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(actorRole);
 
   const [visits, labRequests, prescriptions, appointments, unpaidInvoices] = await Promise.all([
     PatientVisit.find({ patientId: { $in: patientIds } })

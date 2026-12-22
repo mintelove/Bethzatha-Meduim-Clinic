@@ -45,7 +45,8 @@
     "SYSTEM_ADMIN": "System Administrator",
     "OPD_DOCTOR": "OPD Physician",
     "LABORATORY": "Laboratory & Radiology",
-    "RECEPTIONIST": "Reception & Cashier"
+    "RECEPTIONIST": "Reception & Cashier",
+    "DEVELOPER": "System Developer"
   },
   "auth": {
     "welcomeTitle": "Welcome Back",
@@ -158,8 +159,12 @@
       "labWorkstationSubtitle": "Qualified laboratory specialists operating automated blood analysis systems.",
       "digitalMicroscopyTitle": "Digital Microscopy & Blood Morphology",
       "digitalMicroscopySubtitle": "Trinocular optical imaging connected directly to high-resolution smear review.",
+      "centrifugeTitle": "Centrifugation & Blood Sample Prep",
+      "centrifugeSubtitle": "High-speed clinical centrifuges and precision pipetting for reliable specimen processing.",
       "ultrasoundTitle": "Diagnostic Ultrasound Imaging",
       "ultrasoundSubtitle": "Structured radiology findings seamlessly connected to OPD review.",
+      "imagingSuiteTitle": "Modern Imaging & Monitoring Suite",
+      "imagingSuiteSubtitle": "Advanced ultrasound consoles and digital cardiac monitors supporting accurate care.",
       "nursingCareTitle": "Patient-First Outpatient Nursing",
       "nursingCareSubtitle": "Continuous vital signs monitoring and attentive clinical support."
     }
@@ -188,7 +193,9 @@
     "sampleCollection": "Sample Collection",
     "resultEntry": "Result Entry",
     "labReports": "Lab Reports",
-    "previousLabResults": "Previous Lab Results"
+    "previousLabResults": "Previous Lab Results",
+    "accountSettings": "Account Settings",
+    "backToAdmin": "Back to Admin"
   },
   "reception": {
     "todayRegistered": "Today's Registered Patients",

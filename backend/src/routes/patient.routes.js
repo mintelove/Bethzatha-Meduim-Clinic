@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { ALL_ROLES, ROLES } from '../config/constants.js';
+import { CLINIC_ROLES, ROLES } from '../config/constants.js';
 import {
   authenticate,
   requirePasswordChangeCompleted,
@@ -31,13 +31,13 @@ router.use(authenticate, requirePasswordChangeCompleted);
 
 router.get(
   '/',
-  authorizeRoles(...ALL_ROLES),
+  authorizeRoles(...CLINIC_ROLES),
   validate(searchPatientsQuerySchema, 'query'),
   getPatients
 );
 router.post(
   '/qr-lookup',
-  authorizeRoles(...ALL_ROLES),
+  authorizeRoles(...CLINIC_ROLES),
   validate(qrLookupSchema),
   postQrLookup
 );
@@ -49,13 +49,13 @@ router.post(
 );
 router.get(
   '/:id/history',
-  authorizeRoles(...ALL_ROLES),
+  authorizeRoles(...CLINIC_ROLES),
   validate(idParamSchema, 'params'),
   getPatientRoleHistory
 );
 router.get(
   '/:id',
-  authorizeRoles(...ALL_ROLES),
+  authorizeRoles(...CLINIC_ROLES),
   validate(idParamSchema, 'params'),
   getPatientById
 );

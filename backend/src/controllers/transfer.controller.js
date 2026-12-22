@@ -2,6 +2,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import {
   listIncomingTransfers,
+  getLatestTransferForVisit,
   acknowledgeTransfer,
   acknowledgeTransfersByVisit,
 } from '../services/transfer.service.js';
@@ -15,6 +16,14 @@ export const getIncomingArrivals = asyncHandler(async (req, res) => {
   return sendSuccess(res, {
     message: 'Incoming patient arrivals retrieved.',
     data,
+  });
+});
+
+export const getVisitLatestTransfer = asyncHandler(async (req, res) => {
+  const transfer = await getLatestTransferForVisit(req.params.visitId, req.user);
+  return sendSuccess(res, {
+    message: 'Latest visit transfer retrieved.',
+    data: { transfer },
   });
 });
 

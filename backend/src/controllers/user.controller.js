@@ -16,7 +16,7 @@ const extractReqMeta = (req) => ({
 });
 
 export const getUsers = asyncHandler(async (req, res) => {
-  const result = await listUsers(req.query);
+  const result = await listUsers(req.query, req.user);
   return sendSuccess(res, {
     message: 'Users retrieved successfully.',
     data: {
@@ -28,7 +28,7 @@ export const getUsers = asyncHandler(async (req, res) => {
 });
 
 export const getUserById = asyncHandler(async (req, res) => {
-  const data = await getUserDetails(req.params.id);
+  const data = await getUserDetails(req.params.id, req.user);
   return sendSuccess(res, {
     message: 'User details retrieved.',
     data,

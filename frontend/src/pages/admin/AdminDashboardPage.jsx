@@ -11,6 +11,7 @@ import {
   BarChart3,
   Settings,
   ShieldAlert,
+  AlertTriangle,
   TrendingUp,
   TrendingDown,
   Minus,
@@ -583,6 +584,61 @@ export default function AdminDashboardPage() {
 
       {/* SECTION 4.5: DIRECT LABORATORY & STOCK ACCESS */}
       <LabQuickAccessPanel />
+
+      {/* SECTION 4.6: PROTECTED RESET & DATA MANAGEMENT QUICK ACCESS */}
+      <GlassCard
+        style={{
+          border: '1px solid rgba(239, 68, 68, 0.38)',
+          background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.08) 0%, rgba(245, 158, 11, 0.05) 100%)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.9rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.7rem', minWidth: 'min(100%, 240px)', flex: '1 1 320px' }}>
+            <div
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: '12px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'rgba(239, 68, 68, 0.16)',
+                border: '1px solid rgba(239, 68, 68, 0.35)',
+                color: 'var(--status-danger)',
+                flexShrink: 0,
+              }}
+            >
+              <AlertTriangle size={20} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                Reset &amp; Data Management
+              </h3>
+              <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '0.2rem', lineHeight: 1.45 }}>
+                Reset financial transactions, patient records, medical history, laboratory history, medical stock quantities, or login activity. Protected by automatic MongoDB EJSON safety backup and double Admin password confirmation.
+              </p>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <GlassButton
+              size="sm"
+              variant="danger"
+              leftIcon={<AlertTriangle size={14} />}
+              onClick={() => navigate('/admin/reset-data')}
+            >
+              Open Reset &amp; Data Management
+            </GlassButton>
+          </div>
+        </div>
+      </GlassCard>
 
       {/* SECTION 5: RECENT TRANSACTIONS & RECENT PATIENT ACTIVITY */}
       <div className="cc-two-col">

@@ -9,6 +9,7 @@ import {
   GlassNotification,
 } from '../glass';
 import { adminService } from '../../services/admin.service';
+import { ClinicLoadingAnimation } from '../common/ClinicLoadingAnimation';
 
 export default function ResetDataPanel() {
   const [summary, setSummary] = useState([]);
@@ -139,6 +140,11 @@ export default function ResetDataPanel() {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 275px), 1fr))', gap: '0.75rem' }}>
+          {loading && summary.length === 0 && (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <ClinicLoadingAnimation variant="modal" label="Loading reset category counts" />
+            </div>
+          )}
           {summary.map((cat) => {
             const isChecked = selected.includes(cat.key);
             return (

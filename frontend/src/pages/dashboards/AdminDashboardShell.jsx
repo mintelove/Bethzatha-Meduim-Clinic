@@ -9,6 +9,7 @@ import {
   ShieldAlert,
   DatabaseBackup,
   Settings,
+  AlertTriangle,
   Search,
   LayoutGrid,
   Truck,
@@ -44,6 +45,7 @@ import InventoryReportsPage from '../admin/InventoryReportsPage';
 import FinancialOperationalReportsPage from '../admin/FinancialOperationalReportsPage';
 import ClinicSettingsPage from '../admin/ClinicSettingsPage';
 import BackupsPage from '../admin/BackupsPage';
+import ResetDataPage from '../admin/ResetDataPage';
 import AdvancedSearchPage from '../common/AdvancedSearchPage';
 import RolePatientDetailPage from '../common/RolePatientDetailPage';
 import { useAuth } from '../../context/AuthContext';
@@ -159,6 +161,14 @@ export default function AdminDashboardShell() {
     { group: 'Administration', to: '/admin/backups', label: t('nav.backups'), icon: DatabaseBackup, activeNow: true },
     {
       group: 'Administration',
+      to: '/admin/reset-data',
+      label: t('nav.resetData', { defaultValue: 'Reset & Data Management' }),
+      icon: AlertTriangle,
+      activeNow: true,
+      description: 'Protected reset controls with safety backup and double password verification',
+    },
+    {
+      group: 'Administration',
       to: '/admin/settings',
       label: t('nav.settings'),
       icon: Settings,
@@ -213,6 +223,7 @@ export default function AdminDashboardShell() {
         <Route path="store/reports" element={<InventoryReportsPage />} />
         <Route path="reports" element={<FinancialOperationalReportsPage />} />
         <Route path="backups" element={<BackupsPage />} />
+        <Route path="reset-data" element={<ResetDataPage />} />
         <Route path="settings" element={<ClinicSettingsPage />} />
         <Route path="search" element={<AdvancedSearchPage />} />
         <Route path="search/:patientId" element={<RolePatientDetailPage />} />

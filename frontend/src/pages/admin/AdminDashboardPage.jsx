@@ -39,6 +39,7 @@ import AppointmentsCommandCard from '../../components/dashboard/AppointmentsComm
 import ClinicalOperationsPanel from '../../components/dashboard/ClinicalOperationsPanel';
 import InventoryIntelligencePanel from '../../components/dashboard/InventoryIntelligencePanel';
 import LabQuickAccessPanel from '../../components/admin/LabQuickAccessPanel';
+import ReceptionQuickAccessPanel from '../../components/admin/ReceptionQuickAccessPanel';
 import {
   RecentTransactionsTable,
   RecentPatientActivityTable,
@@ -239,6 +240,12 @@ export default function AdminDashboardPage() {
         onToggleDensity={() => setCompact((v) => !v)}
         role="admin"
         quickActions={[
+          {
+            label: 'Reception',
+            icon: Users,
+            variant: 'secondary',
+            onClick: () => navigate('/reception'),
+          },
           {
             label: 'Financial Reports',
             icon: BarChart3,
@@ -581,6 +588,9 @@ export default function AdminDashboardPage() {
         onViewExpiring={() => navigate('/admin/store/catalog?availability=NEAR_EXPIRY')}
         onMetricSelect={(avail) => navigate(`/admin/store/catalog?availability=${avail}`)}
       />
+
+      {/* SECTION 4.4: DIRECT RECEPTION & CASHIER ACCESS */}
+      <ReceptionQuickAccessPanel />
 
       {/* SECTION 4.5: DIRECT LABORATORY & STOCK ACCESS */}
       <LabQuickAccessPanel />

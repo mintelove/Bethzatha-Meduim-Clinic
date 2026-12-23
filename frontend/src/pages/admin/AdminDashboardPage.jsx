@@ -39,6 +39,7 @@ import AppointmentsCommandCard from '../../components/dashboard/AppointmentsComm
 import ClinicalOperationsPanel from '../../components/dashboard/ClinicalOperationsPanel';
 import InventoryIntelligencePanel from '../../components/dashboard/InventoryIntelligencePanel';
 import LabQuickAccessPanel from '../../components/admin/LabQuickAccessPanel';
+import ReceptionQuickAccessPanel from '../../components/admin/ReceptionQuickAccessPanel';
 import {
   RecentTransactionsTable,
   RecentPatientActivityTable,
@@ -582,7 +583,8 @@ export default function AdminDashboardPage() {
         onMetricSelect={(avail) => navigate(`/admin/store/catalog?availability=${avail}`)}
       />
 
-      {/* SECTION 4.5: DIRECT LABORATORY & STOCK ACCESS */}
+      {/* SECTION 4.5: DIRECT RECEPTION, LABORATORY & STOCK ACCESS */}
+      <ReceptionQuickAccessPanel />
       <LabQuickAccessPanel />
 
       {/* SECTION 4.6: PROTECTED RESET & DATA MANAGEMENT QUICK ACCESS */}

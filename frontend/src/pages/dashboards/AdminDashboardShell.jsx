@@ -29,6 +29,9 @@ import {
   ClipboardCheck,
   TerminalSquare,
   UserCog,
+  UserPlus,
+  Receipt,
+  ShoppingBag,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { GlassNotification } from '../../components/glass';
@@ -109,17 +112,26 @@ export default function AdminDashboardShell() {
         { to: '/lab/test-catalog', label: 'Test Types & Ranges', icon: SlidersHorizontal },
       ],
     },
-    ...(isDeveloper
-      ? [
-          {
-            group: 'Clinical & Catalogs',
-            to: '/reception',
-            label: 'Reception & Cashier Access',
-            icon: Users,
-            activeNow: true,
-          },
-        ]
-      : []),
+    {
+      group: 'Clinical & Catalogs',
+      to: '/reception',
+      label: t('nav.receptionAccess', { defaultValue: 'Reception & Cashier Access' }),
+      icon: Users,
+      activeNow: true,
+      toggleOnly: true,
+      children: [
+        { to: '/reception', label: t('nav.overview'), icon: LayoutDashboard, end: true },
+        { to: '/reception/register', label: t('nav.patientRegistration'), icon: UserPlus },
+        { to: '/reception/patients', label: t('nav.patientSearch'), icon: Search },
+        { to: '/reception/queue', label: t('nav.queue'), icon: ListOrdered },
+        { to: '/reception/appointments', label: t('nav.appointments'), icon: CalendarClock },
+        { to: '/reception/cashier', label: t('nav.cashier'), icon: Receipt },
+        { to: '/reception/dispensing', label: t('nav.dispensing'), icon: Pill },
+        { to: '/reception/pharmacy-pos', label: 'Pharmacy POS / Walk-In', icon: ShoppingBag },
+        { to: '/reception/stock', label: t('nav.stockView', { defaultValue: 'Pharmacy Stock' }), icon: PackageSearch },
+        { to: '/reception/search', label: t('common.search'), icon: Search },
+      ],
+    },
     {
       group: 'Pharmacy & Finance',
       to: '/admin/store',

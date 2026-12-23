@@ -215,7 +215,7 @@ router.get(
 );
 router.post(
   '/prescriptions/manual',
-  authorizeRoles(ROLES.RECEPTIONIST),
+  authorizeRoles(ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
   validate(createManualPrescriptionSchema),
   postManualPrescription
 );
@@ -233,7 +233,7 @@ router.post(
 );
 router.post(
   '/prescriptions/:id/dispense',
-  authorizeRoles(ROLES.RECEPTIONIST),
+  authorizeRoles(ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
   validate(idParamSchema, 'params'),
   validate(dispensePrescriptionSchema),
   postDispense
@@ -271,7 +271,7 @@ router.get(
 );
 router.post(
   '/pos/sales',
-  authorizeRoles(ROLES.RECEPTIONIST),
+  authorizeRoles(ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
   requireIdempotencyKey,
   validate(walkInSaleSchema),
   postWalkInSale

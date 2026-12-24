@@ -1,3 +1,4 @@
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -32,31 +33,63 @@ import {
   UserPlus,
   Receipt,
   ShoppingBag,
+  CalendarX2,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { GlassNotification } from '../../components/glass';
-import AdminDashboardPage from '../admin/AdminDashboardPage';
-import UserManagementPage from '../admin/UserManagementPage';
-import AuditLogsPage from '../admin/AuditLogsPage';
-import LabCatalogPage from '../admin/LabCatalogPage';
-import UltrasoundTemplatesPage from '../admin/UltrasoundTemplatesPage';
-import StoreDashboardPage from '../admin/StoreDashboardPage';
-import MedicineCatalogPage from '../admin/MedicineCatalogPage';
-import SuppliersPurchasesPage from '../admin/SuppliersPurchasesPage';
-import PharmacyProfitPage from '../admin/PharmacyProfitPage';
-import InventoryReportsPage from '../admin/InventoryReportsPage';
-import FinancialOperationalReportsPage from '../admin/FinancialOperationalReportsPage';
-import ClinicSettingsPage from '../admin/ClinicSettingsPage';
-import BackupsPage from '../admin/BackupsPage';
-import ResetDataPage from '../admin/ResetDataPage';
-import AdvancedSearchPage from '../common/AdvancedSearchPage';
-import RolePatientDetailPage from '../common/RolePatientDetailPage';
+import { adminService, clearExpiryAlertsCache } from '../../services/admin.service';
+import { useSocket } from '../../context/SocketContext';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
+
+const AdminDashboardPage = lazy(() => import('../admin/AdminDashboardPage'));
+const UserManagementPage = lazy(() => import('../admin/UserManagementPage'));
+const AuditLogsPage = lazy(() => import('../admin/AuditLogsPage'));
+const LabCatalogPage = lazy(() => import('../admin/LabCatalogPage'));
+const UltrasoundTemplatesPage = lazy(() => import('../admin/UltrasoundTemplatesPage'));
+const StoreDashboardPage = lazy(() => import('../admin/StoreDashboardPage'));
+const MedicineCatalogPage = lazy(() => import('../admin/MedicineCatalogPage'));
+const SuppliersPurchasesPage = lazy(() => import('../admin/SuppliersPurchasesPage'));
+const PharmacyProfitPage = lazy(() => import('../admin/PharmacyProfitPage'));
+const InventoryReportsPage = lazy(() => import('../admin/InventoryReportsPage'));
+const FinancialOperationalReportsPage = lazy(() => import('../admin/FinancialOperationalReportsPage'));
+const ClinicSettingsPage = lazy(() => import('../admin/ClinicSettingsPage'));
+const BackupsPage = lazy(() => import('../admin/BackupsPage'));
+const ResetDataPage = lazy(() => import('../admin/ResetDataPage'));
+const ExpiryAlertsPage = lazy(() => import('../admin/ExpiryAlertsPage'));
+const AdvancedSearchPage = lazy(() => import('../common/AdvancedSearchPage'));
+const RolePatientDetailPage = lazy(() => import('../common/RolePatientDetailPage'));
 import { useAuth } from '../../context/AuthContext';
 
 export default function AdminDashboardShell() {
   const { t } = useTranslation();
   const { user } = useAuth();
+  const socketCtx = useSocket();
+  const socket = socketCtx?.socket;
   const isDeveloper = user?.role === 'DEVELOPER';
+  const [expiryBadgeCount, setExpiryBadgeCount] = useState(0);
+
+  const loadExpiryBadge = useCallback(async () => {
+    try {
+      const res = await adminService.getExpiryAlerts({ limit: 5, sortBy: 'expiryDate', sortDir: 'asc' });
+      setExpiryBadgeCount(Number(res?.summary?.totalAlertBatchesCount || 0));
+    } catch {
+      // Silently preserve badge state if background fetch fails
+    }
+  }, []);
+
+  useEffect(() => {
+    loadExpiryBadge();
+  }, [loadExpiryBadge]);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const handleStockUpdate = () => {
+      clearExpiryAlertsCache();
+      loadExpiryBadge();
+    };
+    socket.on('stock:updated', handleStockUpdate);
+    return () => socket.off('stock:updated', handleStockUpdate);
+  }, [socket, loadExpiryBadge]);
 
   const navItems = [
     { group: 'Overview', to: '/admin', label: t('nav.overview'), icon: LayoutDashboard, end: true },
@@ -149,6 +182,15 @@ export default function AdminDashboardShell() {
     },
     {
       group: 'Pharmacy & Finance',
+      to: '/admin/expiry-alerts',
+      label: 'Expiry Alerts',
+      icon: CalendarX2,
+      activeNow: true,
+      badge: expiryBadgeCount > 0 ? expiryBadgeCount : undefined,
+      description: 'Admin-only drug batch expiry notification center',
+    },
+    {
+      group: 'Pharmacy & Finance',
       to: '/admin/reports',
       label: t('nav.financialReports'),
       icon: BarChart3,
@@ -222,6 +264,7 @@ export default function AdminDashboardShell() {
       })}
       navItems={navItems}
     >
+      <Suspense fallback={<ClinicLoadingAnimation variant="page" label="Loading module" />}>
       <Routes>
         <Route index element={<AdminDashboardPage />} />
         <Route path="users" element={<UserManagementPage />} />
@@ -233,6 +276,7 @@ export default function AdminDashboardShell() {
         <Route path="store/purchases" element={<SuppliersPurchasesPage />} />
         <Route path="store/profit" element={<PharmacyProfitPage />} />
         <Route path="store/reports" element={<InventoryReportsPage />} />
+        <Route path="expiry-alerts" element={<ExpiryAlertsPage />} />
         <Route path="reports" element={<FinancialOperationalReportsPage />} />
         <Route path="backups" element={<BackupsPage />} />
         <Route path="reset-data" element={<ResetDataPage />} />
@@ -250,6 +294,7 @@ export default function AdminDashboardShell() {
           }
         />
       </Routes>
+      </Suspense>
     </DashboardLayout>
   );
 }

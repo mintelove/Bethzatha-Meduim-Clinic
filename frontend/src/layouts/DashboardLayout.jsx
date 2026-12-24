@@ -306,12 +306,13 @@ export function MainLayout({
     loadNotifications();
   }, [loadNotifications]);
 
-  // Fallback polling when Socket.IO is temporarily disconnected
+  // Fallback polling when Socket.IO is temporarily disconnected (paused when tab is hidden)
   useEffect(() => {
     if (!user?._id || socketCtx?.connected) return undefined;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       loadNotifications();
-    }, 10000);
+    }, 20000);
     return () => window.clearInterval(timer);
   }, [user?._id, socketCtx?.connected, loadNotifications]);
 

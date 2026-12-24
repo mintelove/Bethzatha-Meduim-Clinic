@@ -50,6 +50,19 @@ const settingSchema = new mongoose.Schema(
     },
     lowStockDefaultThreshold: { type: Number, default: 20, min: 0 },
     expiryAlertDays: { type: Number, default: 60, min: 1 },
+    expiryAlertsEnabled: { type: Boolean, default: true },
+    expiryAlertLeadTime: { type: Number, default: 2, min: 1, max: 3650 },
+    expiryAlertUnit: {
+      type: String,
+      enum: ['DAYS', 'WEEKS', 'MONTHS'],
+      default: 'MONTHS',
+    },
+    expiryAlertUpdatedAt: { type: Date, default: null },
+    expiryAlertUpdatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     allowPartialDispensing: { type: Boolean, default: false },
     ultrasoundExamTypes: {
       type: [String],

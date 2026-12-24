@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -16,17 +17,19 @@ import {
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
-import OpdDashboardPage from '../opd/OpdDashboardPage';
-import OpdQueuePage from '../opd/OpdQueuePage';
-import ConsultationWorkspacePage from '../opd/ConsultationWorkspacePage';
-import OpdUltrasoundPage from '../opd/OpdUltrasoundPage';
-import OpdPatientHistoryPage from '../opd/OpdPatientHistoryPage';
-import OpdLabReportsPage from '../opd/OpdLabReportsPage';
-import OpdPrescriptionsPage from '../opd/OpdPrescriptionsPage';
-import StockViewPage from '../reception/StockViewPage';
-import AppointmentsPage from '../reception/AppointmentsPage';
-import AdvancedSearchPage from '../common/AdvancedSearchPage';
-import RolePatientDetailPage from '../common/RolePatientDetailPage';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
+
+const OpdDashboardPage = lazy(() => import('../opd/OpdDashboardPage'));
+const OpdQueuePage = lazy(() => import('../opd/OpdQueuePage'));
+const ConsultationWorkspacePage = lazy(() => import('../opd/ConsultationWorkspacePage'));
+const OpdUltrasoundPage = lazy(() => import('../opd/OpdUltrasoundPage'));
+const OpdPatientHistoryPage = lazy(() => import('../opd/OpdPatientHistoryPage'));
+const OpdLabReportsPage = lazy(() => import('../opd/OpdLabReportsPage'));
+const OpdPrescriptionsPage = lazy(() => import('../opd/OpdPrescriptionsPage'));
+const StockViewPage = lazy(() => import('../reception/StockViewPage'));
+const AppointmentsPage = lazy(() => import('../reception/AppointmentsPage'));
+const AdvancedSearchPage = lazy(() => import('../common/AdvancedSearchPage'));
+const RolePatientDetailPage = lazy(() => import('../common/RolePatientDetailPage'));
 
 export default function OpdDashboardShell() {
   const { t } = useTranslation();
@@ -89,6 +92,7 @@ export default function OpdDashboardShell() {
       departmentLabel={t('roles.OPD_DOCTOR')}
       navItems={navItems}
     >
+      <Suspense fallback={<ClinicLoadingAnimation variant="page" label="Loading OPD module" />}>
       <Routes>
         <Route index element={<OpdDashboardPage />} />
         <Route path="queue" element={<OpdQueuePage />} />
@@ -104,6 +108,7 @@ export default function OpdDashboardShell() {
         <Route path="search" element={<AdvancedSearchPage />} />
         <Route path="search/:patientId" element={<RolePatientDetailPage />} />
       </Routes>
+      </Suspense>
     </DashboardLayout>
   );
 }

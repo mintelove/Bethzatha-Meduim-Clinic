@@ -211,3 +211,30 @@ export const restoreExecuteUploadSchema = restoreExecuteSchema.extend({
 });
 
 export const defaultMethodsFallback = DEFAULT_PAYMENT_METHODS;
+
+export const expirySettingsSchema = z.object({
+  enabled: z.boolean().optional(),
+  leadTime: z.coerce.number().int().min(1, 'Lead time must be at least 1.').max(3650, 'Lead time cannot exceed 3650.').optional(),
+  unit: z.enum(['DAYS', 'WEEKS', 'MONTHS']).optional(),
+});
+
+export const expiryAlertsQuerySchema = z.object({
+  status: z
+    .enum(['ALL_ALERTS', 'ALL', 'EXPIRED', 'CRITICAL', 'URGENT', 'EXPIRING_SOON', 'SAFE'])
+    .optional()
+    .default('ALL_ALERTS'),
+  category: z.string().trim().max(120).optional().default('ALL'),
+  branch: z.string().trim().max(120).optional().default('ALL'),
+  q: z.string().trim().max(120).optional().default(''),
+  sortBy: z
+    .enum(['expiryDate', 'daysRemaining', 'availableQuantity', 'purchaseValueAtRisk', 'medicineName'])
+    .optional()
+    .default('expiryDate'),
+  sortDir: z.enum(['asc', 'desc']).optional().default('asc'),
+  page: z.coerce.number().int().min(1).optional().default(1),
+  limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  includeSafe: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
+});

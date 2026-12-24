@@ -215,7 +215,12 @@ export const computeInventoryIntelligence = async (settings, { includeMovements 
   for (const b of batches) {
     const medIdStr = b.medicineId?._id?.toString() || b.medicineId?.toString();
     if (!medIdStr) continue;
+    // Never invent expiry dates for unverified batches or null expiryDate
+    if (!b.expiryDate || b.isVerified === false || b.status === 'UNVERIFIED') {
+      continue;
+    }
     const exp = new Date(b.expiryDate);
+    if (Number.isNaN(exp.getTime())) continue;
     if (b.status === 'EXPIRED' || exp <= now) {
       expiredBatchCount += 1;
       continue;
@@ -224,7 +229,7 @@ export const computeInventoryIntelligence = async (settings, { includeMovements 
       availMap.set(medIdStr, (availMap.get(medIdStr) || 0) + b.remainingQuantity);
       const prevExp = nearestExpMap.get(medIdStr);
       if (!prevExp || exp < prevExp) nearestExpMap.set(medIdStr, exp);
-      if (exp <= nearExpiryThreshold && nearExpiryList.length < 6) {
+      if (settings?.expiryAlertsEnabled !== false && exp <= nearExpiryThreshold && nearExpiryList.length < 6) {
         nearExpiryList.push({
           _id: b._id,
           batchNumber: b.batchNumber,

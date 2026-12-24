@@ -770,13 +770,13 @@ export default function ReceptionDashboardPage() {
         </div>
       </div>
 
-      {/* Permitted Read-Only Drug Stock & Expiry Warnings */}
+      {/* Permitted Read-Only Drug Stock Availability (expiry alerts restricted to Admin Dashboard) */}
       {cc.inventoryAlerts && (
         <InventoryIntelligencePanel
           inventory={cc.inventoryAlerts}
           canAddStock={false}
+          showExpiry={false}
           onViewStock={() => navigate('/reception/stock')}
-          onViewExpiring={() => navigate('/reception/stock?availability=NEAR_EXPIRY')}
           onMetricSelect={(avail) => navigate(`/reception/stock?availability=${avail}`)}
         />
       )}

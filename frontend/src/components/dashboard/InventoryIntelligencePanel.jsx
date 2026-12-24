@@ -6,25 +6,29 @@ import DashboardSection from './DashboardSection';
 export default function InventoryIntelligencePanel({
   inventory = {},
   canAddStock = false,
+  showExpiry = true,
   onViewStock = null,
   onAddStock = null,
   onViewExpiring = null,
   onMetricSelect = null,
 }) {
   const lowStockList = inventory.lowStockList || [];
-  const nearExpiryList = inventory.nearExpiryList || [];
+  const nearExpiryList = showExpiry ? (inventory.nearExpiryList || []) : [];
   const recentMovements = inventory.recentMovements || [];
 
   const alertTotal =
     (inventory.lowStockCount || 0) +
     (inventory.outOfStockCount || 0) +
-    (inventory.nearExpiryCount || 0) +
-    (inventory.expiredBatchCount || 0);
+    (showExpiry ? (inventory.nearExpiryCount || 0) + (inventory.expiredBatchCount || 0) : 0);
 
   return (
     <DashboardSection
-      title="Inventory & Expiry Intelligence"
-      subtitle="Live FEFO stock monitoring, low-stock thresholds, near-expiry batches & expired stock isolation"
+      title={showExpiry ? 'Inventory & Expiry Intelligence' : 'Drug Stock Availability'}
+      subtitle={
+        showExpiry
+          ? 'Live FEFO stock monitoring, low-stock thresholds, near-expiry batches & expired stock isolation'
+          : 'Read-only live drug stock availability and low-stock monitoring'
+      }
       icon={AlertTriangle}
       badge={alertTotal > 0 ? `${alertTotal} Alerts` : 'Healthy'}
       headerRight={
@@ -39,7 +43,7 @@ export default function InventoryIntelligencePanel({
               Add Stock
             </GlassButton>
           )}
-          {onViewExpiring && (
+          {showExpiry && onViewExpiring && (
             <GlassButton size="sm" variant="ghost" leftIcon={<CalendarX2 size={14} />} onClick={onViewExpiring}>
               Expiring Medicines
             </GlassButton>
@@ -52,7 +56,9 @@ export default function InventoryIntelligencePanel({
           { key: 'ALL', label: 'Active Medicines', value: inventory.totalMedicineTypes ?? 0, color: 'var(--accent-primary)' },
           { key: 'LOW_STOCK', label: 'Low Stock', value: inventory.lowStockCount ?? 0, color: 'var(--status-warning)' },
           { key: 'OUT_OF_STOCK', label: 'Out of Stock', value: inventory.outOfStockCount ?? 0, color: 'var(--status-danger)' },
-          { key: 'NEAR_EXPIRY', label: 'Near Expiry / Expired', value: `${inventory.nearExpiryCount ?? 0} / ${inventory.expiredBatchCount ?? 0}`, color: 'var(--status-danger)' },
+          ...(showExpiry
+            ? [{ key: 'NEAR_EXPIRY', label: 'Near Expiry / Expired', value: `${inventory.nearExpiryCount ?? 0} / ${inventory.expiredBatchCount ?? 0}`, color: 'var(--status-danger)' }]
+            : []),
         ].map((cell) => {
           const clickable = Boolean(onMetricSelect);
           return (
@@ -128,6 +134,7 @@ export default function InventoryIntelligencePanel({
           )}
         </div>
 
+        {showExpiry && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
           <strong style={{ fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
             <CalendarX2 size={14} style={{ color: 'var(--status-danger)' }} /> Near-Expiry Batches & Stock Ledger
@@ -175,6 +182,7 @@ export default function InventoryIntelligencePanel({
             </div>
           )}
         </div>
+        )}
       </div>
     </DashboardSection>
   );

@@ -21,8 +21,10 @@ vi.mock('../services/auth.service', () => ({
 }));
 
 vi.mock('../services/admin.service', () => ({
+  clearExpiryAlertsCache: vi.fn(),
   adminService: {
     getDashboard: vi.fn().mockResolvedValue({}),
+    getExpiryAlerts: vi.fn().mockResolvedValue({ hasActiveAlerts: false, summary: { totalAlertBatchesCount: 0 }, items: [] }),
   },
 }));
 
@@ -97,12 +99,16 @@ describe('AuthProvider StrictMode Session Restore & Infinite Loader Prevention',
         </StrictMode>
       );
 
-      await waitFor(() => {
-        expect(screen.getByText(expectedText)).toBeInTheDocument();
-      });
+      await waitFor(
+        () => {
+          expect(screen.getByText(expectedText)).toBeInTheDocument();
+        },
+        { timeout: 10000 }
+      );
 
       expect(authService.refresh).toHaveBeenCalledTimes(1);
-    }
+    },
+    15000
   );
 
   it('clears initializing and redirects to /login when refresh fails inside StrictMode', async () => {

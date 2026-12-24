@@ -13,6 +13,7 @@ import {
   FlaskConical,
   DatabaseBackup,
   UserCog,
+  CalendarX2,
 } from 'lucide-react';
 import {
   GlassPanel,
@@ -27,10 +28,12 @@ import PageContent from '../../components/layout/PageContent';
 import ResetDataPanel from '../../components/admin/ResetDataPanel';
 import DeveloperAccessPanel from '../../components/admin/DeveloperAccessPanel';
 import LabQuickAccessPanel from '../../components/admin/LabQuickAccessPanel';
+import ExpirySettingsPanel from '../../components/admin/ExpirySettingsPanel';
 import { useAuth } from '../../context/AuthContext';
 
 const BASE_SETTINGS_TABS = [
   { key: 'config', label: 'Clinic Config', icon: Settings },
+  { key: 'expiry', label: 'Expiry Notifications', icon: CalendarX2 },
   { key: 'reset', label: 'Reset & Data Management', icon: AlertTriangle, danger: true },
   { key: 'lab', label: 'Lab Quick Access', icon: FlaskConical },
   { key: 'backups', label: 'Backup & Restore', icon: DatabaseBackup },
@@ -196,6 +199,7 @@ export default function ClinicSettingsPage() {
         </div>
       </GlassPanel>
 
+      {activeTab === 'expiry' && <ExpirySettingsPanel />}
       {activeTab === 'reset' && <ResetDataPanel />}
       {isDeveloper && activeTab === 'developer' && <DeveloperAccessPanel />}
       {activeTab === 'lab' && <LabQuickAccessPanel />}

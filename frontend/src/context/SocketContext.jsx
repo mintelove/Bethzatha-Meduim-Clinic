@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { getAccessToken, subscribeAccessToken } from '../services/api';
 import { useAuth } from './AuthContext';
@@ -65,8 +65,13 @@ export function SocketProvider({ children }) {
     };
   }, [isAuthenticated, mustChangePassword, user?._id]);
 
+  const socketValue = useMemo(
+    () => ({ socket, connected, reconnectCount }),
+    [socket, connected, reconnectCount]
+  );
+
   return (
-    <SocketContext.Provider value={{ socket, connected, reconnectCount }}>
+    <SocketContext.Provider value={socketValue}>
       {children}
     </SocketContext.Provider>
   );

@@ -21,6 +21,8 @@ import {
   restorePreviewUploadSchema,
   restoreExecuteSchema,
   restoreExecuteUploadSchema,
+  expirySettingsSchema,
+  expiryAlertsQuerySchema,
 } from '../validators/admin.validator.js';
 import {
   getDashboard,
@@ -47,6 +49,10 @@ import {
   postAdminUltrasoundTemplate,
   patchAdminUltrasoundTemplate,
   patchAdminUltrasoundTemplateStatus,
+  getExpiryAlerts,
+  getExpirySettings,
+  patchExpirySettings,
+  postResetExpirySettings,
 } from '../controllers/admin.controller.js';
 import { idParamSchema } from '../validators/appointment.validator.js';
 
@@ -106,5 +112,11 @@ router.patch(
   validate(toggleUltrasoundTemplateStatusSchema),
   patchAdminUltrasoundTemplateStatus
 );
+
+// Admin-Only Drug Expiry Notification System (strictly forbidden to non-Admin roles)
+router.get('/expiry-alerts', validate(expiryAlertsQuerySchema, 'query'), getExpiryAlerts);
+router.get('/expiry-settings', getExpirySettings);
+router.patch('/expiry-settings', validate(expirySettingsSchema), patchExpirySettings);
+router.post('/expiry-settings/reset', postResetExpirySettings);
 
 export default router;

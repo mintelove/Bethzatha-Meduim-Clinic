@@ -39,6 +39,12 @@ import {
   updateUltrasoundTemplate,
   toggleUltrasoundTemplateStatus,
 } from '../services/ultrasoundTemplate.service.js';
+import {
+  getExpiryNotificationSettings,
+  updateExpiryNotificationSettings,
+  resetExpiryNotificationSettings,
+  getAdminExpiryAlerts,
+} from '../services/expiryNotification.service.js';
 
 const getReqMeta = (req) => ({
   ip: req.ip || '',
@@ -340,5 +346,41 @@ export const postExecuteUploadedBackupRestore = asyncHandler(async (req, res) =>
   return sendSuccess(res, {
     message: `Database restore (${result.mode}) from uploaded file completed successfully.`,
     data: result,
+  });
+});
+
+export const getExpiryAlerts = asyncHandler(async (req, res) => {
+  const data = await getAdminExpiryAlerts(req.query);
+  return sendSuccess(res, {
+    message: 'Drug expiry alerts retrieved.',
+    data,
+  });
+});
+
+export const getExpirySettings = asyncHandler(async (_req, res) => {
+  const settings = await getExpiryNotificationSettings();
+  return sendSuccess(res, {
+    message: 'Expiry notification settings retrieved.',
+    data: { settings },
+  });
+});
+
+export const patchExpirySettings = asyncHandler(async (req, res) => {
+  const settings = await updateExpiryNotificationSettings(
+    req.body,
+    req.user,
+    getReqMeta(req)
+  );
+  return sendSuccess(res, {
+    message: 'Expiry notification settings updated.',
+    data: { settings },
+  });
+});
+
+export const postResetExpirySettings = asyncHandler(async (req, res) => {
+  const settings = await resetExpiryNotificationSettings(req.user, getReqMeta(req));
+  return sendSuccess(res, {
+    message: 'Expiry notification settings reset to default (2 Months).',
+    data: { settings },
   });
 });

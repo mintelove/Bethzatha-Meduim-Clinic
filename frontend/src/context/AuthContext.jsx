@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { authService } from '../services/auth.service';
 import { registerUnauthorizedHandler, setAccessToken } from '../services/api';
 import { persistLanguage } from '../i18n';
@@ -105,7 +105,7 @@ export function AuthProvider({ children }) {
     };
   }, [applyUserPreferences, clearSession]);
 
-  const login = async (credentials) => {
+  const login = useCallback(async (credentials) => {
     const data = await authService.login(credentials);
     setAccessToken(data.accessToken);
     setUser(data.user);
@@ -114,9 +114,9 @@ export function AuthProvider({ children }) {
     setInitializing(false);
     applyUserPreferences(data.user);
     return data;
-  };
+  }, [applyUserPreferences]);
 
-  const changePassword = async (payload) => {
+  const changePassword = useCallback(async (payload) => {
     const data = await authService.changePassword(payload);
     setAccessToken(data.accessToken);
     setUser(data.user);
@@ -124,9 +124,9 @@ export function AuthProvider({ children }) {
     setSessionHint(true);
     setInitializing(false);
     return data;
-  };
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try {
       await authService.logout();
     } catch {
@@ -134,21 +134,24 @@ export function AuthProvider({ children }) {
     } finally {
       clearSession();
     }
-  };
+  }, [clearSession]);
+
+  const authValue = useMemo(
+    () => ({
+      user,
+      mustChangePassword,
+      initializing,
+      isAuthenticated: Boolean(user),
+      login,
+      changePassword,
+      logout,
+      setUser,
+    }),
+    [user, mustChangePassword, initializing, login, changePassword, logout]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        mustChangePassword,
-        initializing,
-        isAuthenticated: Boolean(user),
-        login,
-        changePassword,
-        logout,
-        setUser,
-      }}
-    >
+    <AuthContext.Provider value={authValue}>
       {children}
     </AuthContext.Provider>
   );

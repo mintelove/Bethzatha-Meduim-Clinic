@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -12,15 +13,17 @@ import {
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
-import LabDashboardPage from '../lab/LabDashboardPage';
-import LabRequestsQueuePage from '../lab/LabRequestsQueuePage';
-import LabSampleCollectionPage from '../lab/LabSampleCollectionPage';
-import LabResultEntryQueuePage from '../lab/LabResultEntryQueuePage';
-import LabPreviousResultsPage from '../lab/LabPreviousResultsPage';
-import LabWorkspacePage from '../lab/LabWorkspacePage';
-import LabCatalogPage from '../admin/LabCatalogPage';
-import AdvancedSearchPage from '../common/AdvancedSearchPage';
-import RolePatientDetailPage from '../common/RolePatientDetailPage';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
+
+const LabDashboardPage = lazy(() => import('../lab/LabDashboardPage'));
+const LabRequestsQueuePage = lazy(() => import('../lab/LabRequestsQueuePage'));
+const LabSampleCollectionPage = lazy(() => import('../lab/LabSampleCollectionPage'));
+const LabResultEntryQueuePage = lazy(() => import('../lab/LabResultEntryQueuePage'));
+const LabPreviousResultsPage = lazy(() => import('../lab/LabPreviousResultsPage'));
+const LabWorkspacePage = lazy(() => import('../lab/LabWorkspacePage'));
+const LabCatalogPage = lazy(() => import('../admin/LabCatalogPage'));
+const AdvancedSearchPage = lazy(() => import('../common/AdvancedSearchPage'));
+const RolePatientDetailPage = lazy(() => import('../common/RolePatientDetailPage'));
 
 export default function LabDashboardShell() {
   const { t } = useTranslation();
@@ -56,6 +59,7 @@ export default function LabDashboardShell() {
       departmentLabel={t('roles.LABORATORY')}
       navItems={navItems}
     >
+      <Suspense fallback={<ClinicLoadingAnimation variant="page" label="Loading Laboratory module" />}>
       <Routes>
         <Route index element={<LabDashboardPage />} />
         <Route path="requests" element={<LabRequestsQueuePage />} />
@@ -68,6 +72,7 @@ export default function LabDashboardShell() {
         <Route path="search/:patientId" element={<RolePatientDetailPage />} />
         <Route path="*" element={<Navigate to="/lab" replace />} />
       </Routes>
+      </Suspense>
     </DashboardLayout>
   );
 }

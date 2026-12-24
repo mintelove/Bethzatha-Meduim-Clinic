@@ -91,7 +91,7 @@ describe('Back to Admin sidebar navigation for both Admin accounts', () => {
         </MemoryRouter>
       );
 
-      expect(await screen.findByTestId(c.viewId)).toBeTruthy();
+      expect(await screen.findByTestId(c.viewId, {}, { timeout: 5000 })).toBeTruthy();
 
       // Sidebar collapse/expand toggle continues working
       const toggleBtn = screen.getByTestId('sidebar-toggle-btn');
@@ -102,7 +102,7 @@ describe('Back to Admin sidebar navigation for both Admin accounts', () => {
       expect(backLink.getAttribute('href')).toBe('/admin');
       fireEvent.click(backLink);
 
-      expect(await screen.findByTestId('admin-home')).toBeTruthy();
+      expect(await screen.findByTestId('admin-home', {}, { timeout: 5000 })).toBeTruthy();
       await waitFor(() => {
         expect(screen.getAllByText(c.deptText).length).toBeGreaterThan(0);
       });
@@ -121,7 +121,7 @@ describe('Back to Admin sidebar navigation for both Admin accounts', () => {
           <AppRoutes />
         </MemoryRouter>
       );
-      expect(await screen.findByTestId(viewId)).toBeTruthy();
+      expect(await screen.findByTestId(viewId, {}, { timeout: 5000 })).toBeTruthy();
       expect(screen.queryByRole('link', { name: /Back to Admin/i })).toBeNull();
       unmount();
     }

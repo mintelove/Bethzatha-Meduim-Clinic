@@ -268,13 +268,17 @@ export const getAdminComprehensiveDashboard = async (query = {}) => {
   let expiringMedicines = 0;
   let expiredMedicines = 0;
   for (const b of batches) {
+    if (!b.expiryDate || b.status === 'UNVERIFIED') continue;
     const exp = new Date(b.expiryDate);
+    if (Number.isNaN(exp.getTime())) continue;
     if (b.status === 'EXPIRED' || (b.status === 'ACTIVE' && exp <= now)) {
       expiredMedicines += 1;
     } else if (b.status === 'ACTIVE') {
       const k = b.medicineId.toString();
       availByMed.set(k, (availByMed.get(k) || 0) + b.remainingQuantity);
-      if (exp <= nearExpiryThreshold) expiringMedicines += 1;
+      if (settings?.expiryAlertsEnabled !== false && exp <= nearExpiryThreshold) {
+        expiringMedicines += 1;
+      }
     }
   }
   const lowStockItems = activeMedicines.filter(

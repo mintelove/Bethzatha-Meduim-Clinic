@@ -1,5 +1,14 @@
 import api from './api';
 
+const inflightExpiryRequests = new Map();
+const expiryAlertsCache = new Map();
+const EXPIRY_CACHE_TTL_MS = 2500;
+
+export const clearExpiryAlertsCache = () => {
+  inflightExpiryRequests.clear();
+  expiryAlertsCache.clear();
+};
+
 export const adminService = {
   async getDashboard(params = {}) {
     const res = await api.get('/admin/dashboard', { params });
@@ -155,5 +164,45 @@ export const adminService = {
   async toggleUltrasoundTemplateStatus(id, isActive) {
     const res = await api.patch(`/admin/ultrasound-templates/${id}/status`, { isActive });
     return res.data.data.template;
+  },
+
+  async getExpiryAlerts(params = {}) {
+    const key = JSON.stringify(params || {});
+    const cached = expiryAlertsCache.get(key);
+    if (cached && Date.now() - cached.ts < EXPIRY_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    if (inflightExpiryRequests.has(key)) {
+      return inflightExpiryRequests.get(key);
+    }
+    const promise = api
+      .get('/admin/expiry-alerts', { params })
+      .then((res) => {
+        const data = res.data.data;
+        expiryAlertsCache.set(key, { data, ts: Date.now() });
+        return data;
+      })
+      .finally(() => {
+        inflightExpiryRequests.delete(key);
+      });
+    inflightExpiryRequests.set(key, promise);
+    return promise;
+  },
+
+  async getExpirySettings() {
+    const res = await api.get('/admin/expiry-settings');
+    return res.data.data.settings;
+  },
+
+  async updateExpirySettings(payload) {
+    const res = await api.patch('/admin/expiry-settings', payload);
+    clearExpiryAlertsCache();
+    return res.data.data.settings;
+  },
+
+  async resetExpirySettings() {
+    const res = await api.post('/admin/expiry-settings/reset');
+    clearExpiryAlertsCache();
+    return res.data.data.settings;
   },
 };

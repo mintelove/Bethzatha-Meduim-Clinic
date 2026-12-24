@@ -40,6 +40,8 @@ import ClinicalOperationsPanel from '../../components/dashboard/ClinicalOperatio
 import InventoryIntelligencePanel from '../../components/dashboard/InventoryIntelligencePanel';
 import LabQuickAccessPanel from '../../components/admin/LabQuickAccessPanel';
 import ReceptionQuickAccessPanel from '../../components/admin/ReceptionQuickAccessPanel';
+import ExpiryAlertsSection from '../../components/admin/ExpiryAlertsSection';
+import AdminTopPriorityAlerts from '../../components/admin/AdminTopPriorityAlerts';
 import {
   RecentTransactionsTable,
   RecentPatientActivityTable,
@@ -91,6 +93,7 @@ export default function AdminDashboardPage() {
 
   const [compact, setCompact] = useState(false);
   const [data, setData] = useState(null);
+  const [expiryPreview, setExpiryPreview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -98,8 +101,12 @@ export default function AdminDashboardPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await adminService.getDashboard(buildDateFilterQueryParams(dateFilter));
+      const [res, expRes] = await Promise.all([
+        adminService.getDashboard(buildDateFilterQueryParams(dateFilter)),
+        adminService.getExpiryAlerts({ limit: 5, sortBy: 'expiryDate', sortDir: 'asc' }).catch(() => null),
+      ]);
       setData(res);
+      if (expRes) setExpiryPreview(expRes);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to load admin analytics.');
     } finally {
@@ -231,6 +238,13 @@ export default function AdminDashboardPage() {
 
   return (
     <div className={`cc-root ${compact ? 'cc-root--compact' : ''}`} data-loaded={String(!loading)}>
+      {/* HIGHEST PRIORITY: Separate Red-Glowing Expiry & Stock Alert Banners */}
+      <AdminTopPriorityAlerts
+        expiryData={expiryPreview}
+        inventory={data?.inventoryIntelligence || null}
+        currency={c}
+      />
+
       <CommandCenterHeader
         workspaceTitle={t('dashboards.admin.welcome')}
         displayName={user?.displayName || user?.username || t('roles.SYSTEM_ADMIN')}
@@ -305,36 +319,6 @@ export default function AdminDashboardPage() {
         onChange={setDateFilter}
         storageKey={ADMIN_DATE_FILTER_KEY}
       />
-
-      {((invStats.expiredMedicines ?? 0) > 0 || (invStats.lowStockItems ?? 0) > 0) && (
-        <div
-          className="hana-alert-banner"
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/admin/store/catalog?availability=LOW_STOCK')}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              navigate('/admin/store/catalog?availability=LOW_STOCK');
-            }
-          }}
-        >
-          <div className="hana-alert-banner__left">
-            <span className="hana-alert-banner__icon" aria-hidden="true">
-              <ShieldAlert size={18} />
-            </span>
-            <div>
-              <strong style={{ color: 'var(--status-danger)', fontSize: '0.94rem' }}>
-                Pharmacy Inventory Alert:
-              </strong>{' '}
-              <span>
-                {invStats.lowStockItems ?? 0} low-stock and {invStats.expiredMedicines ?? 0} expired medicine batch(es) require review.
-              </span>
-            </div>
-          </div>
-          <span className="hana-alert-banner__pill">REVIEW INVENTORY →</span>
-        </div>
-      )}
 
       {error && (
         <GlassNotification
@@ -564,7 +548,10 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* SECTION 4: LOW-STOCK & EXPIRY INTELLIGENCE */}
+      {/* SECTION 4: DRUG EXPIRY NOTIFICATIONS (ADMIN ONLY — threshold-gated) */}
+      <ExpiryAlertsSection hideWhenEmpty={false} />
+
+      {/* SECTION 4.1: LOW-STOCK & EXPIRY INTELLIGENCE */}
       <InventoryIntelligencePanel
         inventory={data?.inventoryIntelligence || {
           totalMedicineTypes: invStats.totalMedicineTypes ?? 0,

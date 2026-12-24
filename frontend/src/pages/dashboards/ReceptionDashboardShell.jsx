@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -15,17 +16,19 @@ import {
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
 import { GlassNotification } from '../../components/glass';
-import ReceptionDashboardPage from '../reception/ReceptionDashboardPage';
-import PatientRegistrationPage from '../reception/PatientRegistrationPage';
-import ReturningPatientsPage from '../reception/ReturningPatientsPage';
-import PatientQueuePage from '../reception/PatientQueuePage';
-import CashierPage from '../reception/CashierPage';
-import StockViewPage from '../reception/StockViewPage';
-import DispensingPage from '../reception/DispensingPage';
-import WalkInPharmacyPosPage from '../reception/WalkInPharmacyPosPage';
-import AppointmentsPage from '../reception/AppointmentsPage';
-import AdvancedSearchPage from '../common/AdvancedSearchPage';
-import RolePatientDetailPage from '../common/RolePatientDetailPage';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
+
+const ReceptionDashboardPage = lazy(() => import('../reception/ReceptionDashboardPage'));
+const PatientRegistrationPage = lazy(() => import('../reception/PatientRegistrationPage'));
+const ReturningPatientsPage = lazy(() => import('../reception/ReturningPatientsPage'));
+const PatientQueuePage = lazy(() => import('../reception/PatientQueuePage'));
+const CashierPage = lazy(() => import('../reception/CashierPage'));
+const StockViewPage = lazy(() => import('../reception/StockViewPage'));
+const DispensingPage = lazy(() => import('../reception/DispensingPage'));
+const WalkInPharmacyPosPage = lazy(() => import('../reception/WalkInPharmacyPosPage'));
+const AppointmentsPage = lazy(() => import('../reception/AppointmentsPage'));
+const AdvancedSearchPage = lazy(() => import('../common/AdvancedSearchPage'));
+const RolePatientDetailPage = lazy(() => import('../common/RolePatientDetailPage'));
 
 export default function ReceptionDashboardShell() {
   const { t } = useTranslation();
@@ -64,6 +67,7 @@ export default function ReceptionDashboardShell() {
       departmentLabel={t('roles.RECEPTIONIST')}
       navItems={navItems}
     >
+      <Suspense fallback={<ClinicLoadingAnimation variant="page" label="Loading Reception module" />}>
       <Routes>
         <Route index element={<ReceptionDashboardPage />} />
         <Route path="register" element={<PatientRegistrationPage />} />
@@ -87,6 +91,7 @@ export default function ReceptionDashboardShell() {
           }
         />
       </Routes>
+      </Suspense>
     </DashboardLayout>
   );
 }

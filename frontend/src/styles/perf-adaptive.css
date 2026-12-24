@@ -1,0 +1,111 @@
+/* ============================================================
+   BETHZATHA MEDIUM CLINIC — ADAPTIVE PERFORMANCE MODE
+   Automatically activated on low-end / older PCs (<=4 cores or
+   <=4 GB RAM) or prefers-reduced-motion via data-perf="low".
+   Preserves the exact color system, layout, logos, borders,
+   and functionality while eliminating heavy GPU/CPU blur &
+   compositor bottlenecks so scrolling & rendering stay smooth.
+   ============================================================ */
+
+/* Disable nested expensive backdrop-filter blur passes on older GPUs */
+[data-perf='low'] .glass-surface,
+[data-perf='low'] .glass-card,
+[data-perf='low'] .glass-panel,
+[data-perf='low'] .glass-panel--high,
+[data-perf='low'] .glass-panel--moderate,
+[data-perf='low'] .glass-sidebar,
+[data-perf='low'] .glass-navbar,
+[data-perf='low'] .glass-modal,
+[data-perf='low'] .glass-dropdown__menu,
+[data-perf='low'] .glass-table-wrap,
+[data-perf='low'] .lp-pod,
+[data-perf='low'] .hw-card,
+[data-perf='low'] .cc-kpi-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Crisp frosted fallback surfaces maintain visual elegance without GPU blur */
+[data-theme='dark'][data-perf='low'] .glass-surface,
+[data-theme='dark'][data-perf='low'] .glass-card,
+[data-theme='dark'][data-perf='low'] .glass-panel,
+[data-theme='dark'][data-perf='low'] .glass-panel--moderate {
+  background: rgba(13, 28, 52, 0.92);
+}
+
+[data-theme='dark'][data-perf='low'] .glass-sidebar,
+[data-theme='dark'][data-perf='low'] .glass-navbar,
+[data-theme='dark'][data-perf='low'] .glass-panel--high {
+  background: rgba(10, 23, 44, 0.96);
+}
+
+[data-theme='light'][data-perf='low'] .glass-surface,
+[data-theme='light'][data-perf='low'] .glass-card,
+[data-theme='light'][data-perf='low'] .glass-panel,
+[data-theme='light'][data-perf='low'] .glass-panel--moderate {
+  background: rgba(255, 255, 255, 0.96);
+}
+
+[data-theme='light'][data-perf='low'] .glass-sidebar,
+[data-theme='light'][data-perf='low'] .glass-navbar,
+[data-theme='light'][data-perf='low'] .glass-panel--high {
+  background: rgba(248, 251, 255, 0.98);
+}
+
+/* Eliminate heavy blur filters on ambient decorative halos */
+[data-perf='low'] .clinic-loader__halo,
+[data-perf='low'] .bmc-official-logo__halo,
+[data-perf='low'] .hana-logo__halo,
+[data-perf='low'] .hw-card__glow,
+[data-perf='low'] .lp-photo-rim-glow {
+  filter: none !important;
+  opacity: 0.25 !important;
+}
+
+/* Lighter shadow repaints on low-end GPUs */
+[data-perf='low'] .glass-card,
+[data-perf='low'] .hw-card,
+[data-perf='low'] .bmc-exp-row {
+  box-shadow: 0 2px 8px rgba(4, 12, 24, 0.2) !important;
+}
+
+/* Keep blinking red expiry & stock alert border HIGHLY VISIBLE using lightweight border-color animation */
+@keyframes bmcRedBorderPulseLight {
+  0%, 100% {
+    border-color: rgba(239, 68, 68, 0.98);
+  }
+  50% {
+    border-color: rgba(252, 165, 165, 0.45);
+  }
+}
+
+[data-perf='low'] .bmc-priority-alert {
+  animation: bmcRedBorderPulseLight 2.2s ease-in-out infinite;
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.45) !important;
+  will-change: border-color;
+}
+
+[data-perf='low'] .bmc-priority-alert__icon {
+  animation: none !important;
+  box-shadow: none !important;
+}
+
+/* Simplify SVG/logo drop-shadows and keep tracing beam crisp without expensive Gaussian blur */
+[data-perf='low'] .bmc-official-logo__img {
+  filter: brightness(0) invert(1) !important;
+}
+
+[data-theme='light'][data-perf='low'] .bmc-official-logo__img {
+  filter: none !important;
+}
+
+[data-perf='low'] .bmc-trace--glow {
+  opacity: 0 !important;
+}
+
+/* Respect prefers-reduced-motion even in standard mode */
+@media (prefers-reduced-motion: reduce) {
+  [data-perf='low'] .bmc-priority-alert {
+    animation: none !important;
+  }
+}

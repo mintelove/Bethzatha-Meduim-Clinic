@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { isLowPerfMode } from '../../utils/performanceMode';
 
 /**
  * Official Bethzatha Medium Clinic logo component.
@@ -45,6 +46,7 @@ export const BetezataLogo = ({
   const uid = useId().replace(/:/g, '');
   const bloomId = `bmc-trace-bloom-${uid}`;
   const isSpotlight = size === 'hero' || size === 'loader' || size === 'lg';
+  const lowPerf = isLowPerfMode();
   const isTraceTarget = Boolean(animated);
 
   const classes = [
@@ -95,14 +97,16 @@ export const BetezataLogo = ({
               </filter>
             </defs>
 
-            {/* Glow halo pass (soft green-lemon bloom directly along actual lines) */}
-            <g filter={`url(#${bloomId})`}>
-              <path className="bmc-trace bmc-trace--arm bmc-trace--glow" pathLength="100" d={LEFT_ARM_PATH} />
-              <path className="bmc-trace bmc-trace--arm bmc-trace--glow" pathLength="100" d={RIGHT_ARM_PATH} />
-              <path className="bmc-trace bmc-trace--cross-v bmc-trace--glow" pathLength="100" d={CROSS_V_PATH} />
-              <path className="bmc-trace bmc-trace--cross-h bmc-trace--glow" pathLength="100" d={CROSS_H_PATH} />
-              <path className="bmc-trace bmc-trace--wave bmc-trace--glow" pathLength="100" d={WAVE_TAIL_PATH} />
-            </g>
+            {/* Glow halo pass (skipped in low-perf mode to avoid heavy SVG Gaussian blur) */}
+            {!lowPerf && (
+              <g filter={`url(#${bloomId})`}>
+                <path className="bmc-trace bmc-trace--arm bmc-trace--glow" pathLength="100" d={LEFT_ARM_PATH} />
+                <path className="bmc-trace bmc-trace--arm bmc-trace--glow" pathLength="100" d={RIGHT_ARM_PATH} />
+                <path className="bmc-trace bmc-trace--cross-v bmc-trace--glow" pathLength="100" d={CROSS_V_PATH} />
+                <path className="bmc-trace bmc-trace--cross-h bmc-trace--glow" pathLength="100" d={CROSS_H_PATH} />
+                <path className="bmc-trace bmc-trace--wave bmc-trace--glow" pathLength="100" d={WAVE_TAIL_PATH} />
+              </g>
+            )}
 
             {/* Crisp luminous lemon-green beam core traveling ON the actual lines */}
             <path className="bmc-trace bmc-trace--arm bmc-trace--core" pathLength="100" d={LEFT_ARM_PATH} />
@@ -119,7 +123,9 @@ export const BetezataLogo = ({
             <path className="bmc-trace bmc-trace--wave bmc-trace--tip" pathLength="100" d={WAVE_TAIL_PATH} />
 
             {/* Chestpiece dot illuminates right as the tracing beam arrives at the tail end */}
-            <circle className="bmc-trace-dot-halo" cx="684" cy="441" r="24" fill="#39FF88" filter={`url(#${bloomId})`} />
+            {!lowPerf && (
+              <circle className="bmc-trace-dot-halo" cx="684" cy="441" r="24" fill="#39FF88" filter={`url(#${bloomId})`} />
+            )}
             <circle className="bmc-trace-dot-core" cx="684" cy="441" r="14" fill="#C6FF00" />
           </svg>
         )}

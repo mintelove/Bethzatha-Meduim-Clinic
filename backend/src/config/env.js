@@ -36,6 +36,9 @@ export const env = Object.freeze({
     'http://localhost:5173',
     'http://127.0.0.1:5173',
   ]),
+  cookieSameSite:
+    process.env.COOKIE_SAME_SITE ||
+    (process.env.NODE_ENV === 'production' ? 'none' : 'lax'),
   seedInitialUsers: process.env.SEED_INITIAL_USERS === 'true',
 });
 

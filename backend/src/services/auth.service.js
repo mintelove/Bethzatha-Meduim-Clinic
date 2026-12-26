@@ -41,8 +41,8 @@ const signRefreshToken = (user) =>
 
 export const getRefreshCookieOptions = () => ({
   httpOnly: true,
-  secure: env.nodeEnv === 'production',
-  sameSite: env.nodeEnv === 'production' ? 'strict' : 'lax',
+  secure: env.nodeEnv === 'production' || env.cookieSameSite === 'none',
+  sameSite: env.cookieSameSite,
   path: '/api/v1/auth',
   maxAge: 7 * 24 * 60 * 60 * 1000,
 });

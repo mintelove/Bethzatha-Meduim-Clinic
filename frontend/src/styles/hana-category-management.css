@@ -1,0 +1,664 @@
+/* ============================================================================
+   Hana Drug Shop Category Management UI — Replicated for Bethzatha Clinic
+   Source: Hana Drug shop/frontend/src/styles.css (.dsm-view-tabs, .dsm-cat-*)
+   ============================================================================ */
+
+.dsm-view-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.95rem;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border, rgba(148, 163, 184, 0.22));
+  background: var(--glass-bg, rgba(15, 23, 42, 0.48));
+}
+
+[data-theme='light'] .dsm-view-tabs {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(203, 213, 225, 0.85);
+}
+
+.dsm-view-tabs__group {
+  display: flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.dsm-view-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1.05rem;
+  border-radius: 11px;
+  border: 1px solid rgba(22, 139, 255, 0.28);
+  background: rgba(255, 255, 255, 0.65);
+  color: var(--text-primary, #0f172a);
+  font-weight: 700;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+[data-theme='dark'] .dsm-view-tab {
+  background: rgba(17, 24, 39, 0.68);
+  border-color: rgba(255, 249, 243, 0.16);
+  color: #f1f5f9;
+}
+
+.dsm-view-tab:hover:not(.is-active) {
+  border-color: #168bff;
+  background: rgba(22, 139, 255, 0.12);
+}
+
+.dsm-view-tab.is-active {
+  background: linear-gradient(135deg, #071c35, #168bff);
+  color: #fff9f3;
+  border-color: rgba(0, 217, 255, 0.55);
+  box-shadow: 0 8px 20px rgba(22, 139, 255, 0.28);
+}
+
+.dsm-tab-count {
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.dsm-view-tab:not(.is-active) .dsm-tab-count {
+  background: rgba(22, 139, 255, 0.14);
+  color: #168bff;
+}
+
+[data-theme='dark'] .dsm-view-tab:not(.is-active) .dsm-tab-count {
+  background: rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+}
+
+.dsm-cat-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* 4-Column KPI Grid */
+.dsm-kpi-grid--4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.dsm-kpi-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  padding: 1rem 1.15rem;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: var(--glass-bg, rgba(15, 23, 42, 0.62));
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+[data-theme='light'] .dsm-kpi-card {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
+}
+
+.dsm-kpi-card:hover {
+  transform: translateY(-2px);
+}
+
+.dsm-kpi-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--kpi-accent, #168bff);
+}
+
+.dsm-kpi-card--blue { --kpi-accent: #168bff; }
+.dsm-kpi-card--emerald { --kpi-accent: #10b981; }
+.dsm-kpi-card--teal { --kpi-accent: #00b8d9; }
+.dsm-kpi-card--amber { --kpi-accent: #ff6a00; }
+
+.dsm-kpi-card__title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted, #94a3b8);
+}
+
+.dsm-kpi-card__value {
+  font-size: 1.7rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--text-primary, #f8fafc);
+}
+
+.dsm-kpi-card__sub {
+  font-size: 0.76rem;
+  color: var(--text-muted, #94a3b8);
+}
+
+/* Search, Filter, Sort & Action Bar */
+.dsm-filter-bar {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.85fr) minmax(150px, 1fr) minmax(140px, 1fr) auto auto;
+  gap: 0.65rem;
+  align-items: center;
+  padding: 0.85rem 1rem;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border, rgba(148, 163, 184, 0.22));
+  background: var(--glass-bg, rgba(15, 23, 42, 0.56));
+}
+
+[data-theme='light'] .dsm-filter-bar {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+.dsm-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.42rem 0.8rem;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.45);
+  color: var(--text-primary, #f8fafc);
+  box-sizing: border-box;
+  min-height: 40px;
+}
+
+[data-theme='light'] .dsm-search-wrap {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.dsm-search-wrap:focus-within {
+  border-color: #168bff;
+  box-shadow: 0 0 0 3px rgba(22, 139, 255, 0.16);
+}
+
+.dsm-search-input {
+  border: none !important;
+  outline: none !important;
+  background: transparent !important;
+  color: inherit;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.88rem;
+  padding: 0.2rem 0 !important;
+}
+
+.dsm-clear-btn {
+  border: none;
+  background: rgba(148, 163, 184, 0.22);
+  color: inherit;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dsm-filter-select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0.4rem 0.75rem;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-primary, #f8fafc);
+  font-size: 0.85rem;
+  font-weight: 600;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+[data-theme='light'] .dsm-filter-select {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.dsm-filter-select option {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+[data-theme='light'] .dsm-filter-select option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.dsm-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 40px;
+  padding: 0.45rem 0.95rem;
+  border-radius: 11px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+
+.dsm-action-btn--secondary {
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(30, 41, 59, 0.65);
+  color: var(--text-primary, #f8fafc);
+}
+
+[data-theme='light'] .dsm-action-btn--secondary {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.dsm-action-btn--secondary:hover:not(:disabled) {
+  border-color: #168bff;
+  color: #168bff;
+}
+
+.dsm-action-btn--primary {
+  border: 1px solid rgba(0, 217, 255, 0.55);
+  background: linear-gradient(135deg, #071c35, #168bff);
+  color: #fff9f3;
+  box-shadow: 0 6px 18px rgba(22, 139, 255, 0.28);
+}
+
+.dsm-action-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.dsm-action-btn--danger {
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.dsm-action-btn--danger:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.dsm-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Category Cards Grid */
+.dsm-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(265px, 100%), 1fr));
+  gap: 1rem;
+}
+
+.dsm-cat-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 1.15rem;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border, rgba(148, 163, 184, 0.22));
+  background: var(--glass-bg, rgba(15, 23, 42, 0.62));
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+[data-theme='light'] .dsm-cat-card {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.05);
+}
+
+.dsm-cat-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--cat-accent, #168bff);
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.22);
+}
+
+[data-theme='light'] .dsm-cat-card:hover {
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.09);
+}
+
+.dsm-cat-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--cat-accent, #168bff);
+}
+
+.dsm-cat-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.dsm-cat-card__icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dsm-cat-card__badges {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.dsm-cat-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(22, 139, 255, 0.14);
+  color: #38bdf8;
+}
+
+[data-theme='light'] .dsm-cat-pill {
+  color: #168bff;
+}
+
+.dsm-cat-pill--warn {
+  background: rgba(255, 106, 0, 0.16);
+  color: #ff8c24;
+}
+
+[data-theme='light'] .dsm-cat-pill--warn {
+  color: #ff6a00;
+}
+
+.dsm-cat-pill--inactive {
+  background: rgba(148, 163, 184, 0.18);
+  color: #94a3b8;
+}
+
+.dsm-cat-card__title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--text-primary, #f8fafc);
+}
+
+.dsm-cat-card__desc {
+  margin: 0.3rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted, #94a3b8);
+  line-height: 1.4;
+}
+
+.dsm-cat-card__meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-muted, #94a3b8);
+  padding-top: 0.5rem;
+  border-top: 1px dashed rgba(148, 163, 184, 0.25);
+}
+
+.dsm-cat-card__footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dsm-cat-view-btn {
+  padding: 0.42rem 0.82rem;
+  font-size: 0.8rem;
+  min-height: 34px;
+  border-radius: 10px;
+}
+
+.dsm-cat-actions {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.category-action-btn {
+  min-width: 38px;
+  height: 32px;
+  padding: 0 0.55rem;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: transparent;
+  color: var(--text-muted, #94a3b8);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.category-action-btn--edit:hover {
+  background: rgba(59, 130, 246, 0.14);
+  color: #3b82f6;
+  border-color: rgba(59, 130, 246, 0.32);
+}
+
+.category-action-btn--delete:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.32);
+}
+
+/* Modal Form Controls, Icon Picker & Color Swatches */
+.dsm-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.dsm-label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  margin-bottom: 0.32rem;
+  color: var(--text-primary, #f8fafc);
+}
+
+.dsm-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-primary, #f8fafc);
+  font-size: 0.88rem;
+  font-family: inherit;
+}
+
+[data-theme='light'] .dsm-input {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.dsm-input:focus {
+  outline: none;
+  border-color: #168bff;
+  box-shadow: 0 0 0 3px rgba(22, 139, 255, 0.18);
+}
+
+.dsm-icon-picker {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.dsm-icon-pick-btn {
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.5);
+  color: var(--text-primary, #f8fafc);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+[data-theme='light'] .dsm-icon-pick-btn {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+.dsm-icon-pick-btn.is-selected {
+  border-color: #168bff;
+  background: rgba(22, 139, 255, 0.18);
+  color: #38bdf8;
+}
+
+[data-theme='light'] .dsm-icon-pick-btn.is-selected {
+  color: #168bff;
+}
+
+.dsm-color-picker {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.dsm-color-swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.dsm-color-swatch:hover {
+  transform: scale(1.08);
+}
+
+.dsm-color-swatch.is-selected {
+  outline: 2px solid var(--text-primary, #f8fafc);
+  outline-offset: 2px;
+}
+
+.dsm-safety-alert {
+  padding: 0.78rem 0.9rem;
+  border-radius: 11px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fde68a;
+}
+
+[data-theme='light'] .dsm-safety-alert {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #78350f;
+}
+
+.dsm-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding-top: 0.35rem;
+}
+
+.dsm-empty-panel {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 2.5rem 1.25rem;
+  border-radius: 16px;
+  border: 1px dashed rgba(148, 163, 184, 0.3);
+  color: var(--text-muted, #94a3b8);
+  font-weight: 600;
+}
+
+/* Responsive Breakpoints (matching Hana Drug Shop) */
+@media (max-width: 1120px) {
+  .dsm-filter-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dsm-search-wrap {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 768px) {
+  .dsm-kpi-grid--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+  .dsm-kpi-card {
+    padding: 0.75rem 0.85rem;
+  }
+  .dsm-kpi-card__value {
+    font-size: 1.35rem;
+  }
+  .dsm-view-tabs__group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 0.45rem;
+  }
+  .dsm-view-tab {
+    justify-content: center;
+    padding: 0.5rem 0.6rem;
+    font-size: 0.8rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .dsm-filter-bar {
+    grid-template-columns: 1fr;
+  }
+  .dsm-cat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 400px) {
+  .dsm-kpi-grid--4 {
+    grid-template-columns: 1fr;
+  }
+}

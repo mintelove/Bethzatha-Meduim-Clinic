@@ -7,10 +7,12 @@ export const idParamSchema = z.object({
 });
 
 export const createCategorySchema = z.object({
-  code: z.string().trim().min(2).max(30),
+  code: z.string().trim().min(2).max(30).optional(),
   nameEn: z.string().trim().min(2).max(100),
   nameAm: z.string().trim().max(100).optional(),
   description: z.string().trim().max(300).optional(),
+  icon: z.string().trim().max(40).optional(),
+  color: z.string().trim().regex(/^#[0-9a-fA-F]{3,8}$/, 'Color must be a valid hex code').optional(),
   isActive: z.boolean().optional(),
 });
 

@@ -426,32 +426,91 @@ export const listMedicineCategories = async ({ q, status = 'ALL' } = {}) => {
     filter.$or = [{ nameEn: regex }, { nameAm: regex }, { code: regex }, { description: regex }];
   }
 
-  const [categories, medCounts] = await Promise.all([
+  const [categories, activeMeds] = await Promise.all([
     MedicineCategory.find(filter).sort({ nameEn: 1 }).lean(),
-    Medicine.aggregate([
-      {
-        $group: {
-          _id: '$category',
-          medicineCount: { $sum: 1 },
-          activeMedicineCount: { $sum: { $cond: ['$isActive', 1, 0] } },
-        },
-      },
-    ]),
+    Medicine.find({ isActive: true }).select('_id category reorderLevel').lean(),
   ]);
+
+  const activeMedIds = activeMeds.map((m) => m._id);
+  const batchSums = activeMedIds.length
+    ? await InventoryBatch.aggregate([
+        {
+          $match: {
+            medicineId: { $in: activeMedIds },
+            status: 'ACTIVE',
+            isVerified: { $ne: false },
+          },
+        },
+        {
+          $group: {
+            _id: '$medicineId',
+            qty: { $sum: '$remainingQuantity' },
+          },
+        },
+      ])
+    : [];
+
+  const qtyByMed = new Map(batchSums.map((b) => [String(b._id), Number(b.qty || 0)]));
+
+  const medCounts = await Medicine.aggregate([
+    {
+      $group: {
+        _id: '$category',
+        medicineCount: { $sum: 1 },
+        activeMedicineCount: { $sum: { $cond: ['$isActive', 1, 0] } },
+      },
+    },
+  ]);
+
+  const stockStatsByCat = new Map();
+  for (const med of activeMeds) {
+    const key = med.category;
+    const prev = stockStatsByCat.get(key) || { totalStock: 0, lowStockCount: 0 };
+    const qty = qtyByMed.get(String(med._id)) || 0;
+    const reorder = Number(med.reorderLevel ?? 0);
+    prev.totalStock += qty;
+    if (qty <= reorder) prev.lowStockCount += 1;
+    stockStatsByCat.set(key, prev);
+  }
 
   const countMap = new Map(medCounts.map((c) => [c._id, c]));
   return categories.map((cat) => {
     const stats = countMap.get(cat.nameEn) || { medicineCount: 0, activeMedicineCount: 0 };
+    const sStats = stockStatsByCat.get(cat.nameEn) || { totalStock: 0, lowStockCount: 0 };
     return {
       ...cat,
+      icon: cat.icon || 'pill',
+      color: cat.color || '#168BFF',
       medicineCount: stats.medicineCount,
       activeMedicineCount: stats.activeMedicineCount,
+      totalStock: sStats.totalStock,
+      lowStockCount: sStats.lowStockCount,
     };
   });
 };
 
+const generateUniqueCategoryCode = async (nameEn) => {
+  const base =
+    String(nameEn || 'CAT')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24) || 'CAT';
+  const existingCodes = new Set(
+    (await MedicineCategory.find({}).select('code').lean()).map((c) => String(c.code || '').toUpperCase())
+  );
+  if (!existingCodes.has(base) && base.length >= 2) return base;
+  for (let i = 2; i < 99; i += 1) {
+    const candidate = `${base.slice(0, 25)}_${i}`;
+    if (!existingCodes.has(candidate)) return candidate;
+  }
+  return `CAT_${Date.now().toString().slice(-6)}`;
+};
+
 export const createMedicineCategory = async (payload, actor, reqMeta = {}) => {
-  const code = payload.code.trim().toUpperCase();
+  const code = payload.code?.trim()
+    ? payload.code.trim().toUpperCase()
+    : await generateUniqueCategoryCode(payload.nameEn);
   const exists = await MedicineCategory.findOne({
     $or: [{ code }, { nameEn: payload.nameEn.trim() }],
   });
@@ -463,13 +522,16 @@ export const createMedicineCategory = async (payload, actor, reqMeta = {}) => {
     nameEn: payload.nameEn.trim(),
     nameAm: payload.nameAm?.trim() || '',
     description: payload.description?.trim() || '',
+    icon: payload.icon?.trim() || 'pill',
+    color: payload.color?.trim() || '#168BFF',
+    isActive: payload.isActive !== false,
   });
   await recordAuditLog({
     actor,
     action: 'MEDICINE_CATEGORY_CREATED',
     entityType: 'MedicineCategory',
     entityId: cat._id,
-    metadata: { code: cat.code, nameEn: cat.nameEn },
+    metadata: { code: cat.code, nameEn: cat.nameEn, icon: cat.icon, color: cat.color },
     reqMeta,
   });
   return cat.toObject();
@@ -500,6 +562,8 @@ export const updateMedicineCategory = async (categoryId, payload, actor, reqMeta
   }
   if (payload.nameAm !== undefined) cat.nameAm = payload.nameAm.trim();
   if (payload.description !== undefined) cat.description = payload.description.trim();
+  if (payload.icon !== undefined) cat.icon = payload.icon.trim() || 'pill';
+  if (payload.color !== undefined) cat.color = payload.color.trim() || '#168BFF';
   if (payload.isActive !== undefined) cat.isActive = payload.isActive;
 
   await cat.save();
@@ -513,7 +577,7 @@ export const updateMedicineCategory = async (categoryId, payload, actor, reqMeta
     action: 'MEDICINE_CATEGORY_UPDATED',
     entityType: 'MedicineCategory',
     entityId: cat._id,
-    metadata: { oldName, newName: cat.nameEn, isActive: cat.isActive },
+    metadata: { oldName, newName: cat.nameEn, icon: cat.icon, color: cat.color, isActive: cat.isActive },
     reqMeta,
   });
   return cat.toObject();

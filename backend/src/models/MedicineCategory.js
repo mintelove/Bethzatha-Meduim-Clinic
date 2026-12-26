@@ -6,6 +6,8 @@ const medicineCategorySchema = new mongoose.Schema(
     nameEn: { type: String, required: true, trim: true, maxlength: 100 },
     nameAm: { type: String, trim: true, maxlength: 100, default: '' },
     description: { type: String, trim: true, maxlength: 300, default: '' },
+    icon: { type: String, trim: true, maxlength: 40, default: 'pill' },
+    color: { type: String, trim: true, maxlength: 20, default: '#168BFF' },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

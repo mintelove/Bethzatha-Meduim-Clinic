@@ -38,6 +38,10 @@ const inventoryBatchSchema = new mongoose.Schema(
       enum: ['ACTIVE', 'UNVERIFIED', 'DEPLETED', 'EXPIRED', 'QUARANTINED'],
       default: 'ACTIVE',
     },
+    sourceSystem: { type: String, trim: true, default: null },
+    sourceId: { type: String, trim: true, default: null },
+    sourceSupplier: { type: String, trim: true, default: '' },
+    notes: { type: String, trim: true, maxlength: 500, default: '' },
   },
   { timestamps: true }
 );
@@ -46,6 +50,16 @@ inventoryBatchSchema.index({ medicineId: 1, batchNumber: 1 }, { unique: true });
 inventoryBatchSchema.index({ medicineId: 1, status: 1, expiryDate: 1, remainingQuantity: 1 });
 inventoryBatchSchema.index({ expiryDate: 1, remainingQuantity: 1 });
 inventoryBatchSchema.index({ remainingQuantity: 1, isVerified: 1, expiryDate: 1 });
+inventoryBatchSchema.index(
+  { sourceSystem: 1, sourceId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      sourceSystem: { $type: 'string' },
+      sourceId: { $type: 'string' },
+    },
+  }
+);
 
 const InventoryBatch = mongoose.model('InventoryBatch', inventoryBatchSchema);
 export default InventoryBatch;

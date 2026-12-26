@@ -22,6 +22,7 @@ const medicineSchema = new mongoose.Schema(
     },
     sellingPrice: { type: Number, required: true, default: 300, min: 0 },
     purchasePrice: { type: Number, default: 200, min: 0 },
+    currency: { type: String, trim: true, uppercase: true, default: 'ETB' },
     reorderLevel: { type: Number, default: 20, min: 0 },
     description: { type: String, trim: true, maxlength: 400, default: '' },
     categoryId: {
@@ -31,6 +32,11 @@ const medicineSchema = new mongoose.Schema(
     },
     requiresPrescription: { type: Boolean, default: true },
     isActive: { type: Boolean, default: true },
+    sourceSystem: { type: String, trim: true, default: null },
+    sourceId: { type: String, trim: true, default: null },
+    sourceUnit: { type: String, trim: true, default: '' },
+    sourceDosageForm: { type: String, trim: true, default: '' },
+    sourceMeta: { type: mongoose.Schema.Types.Mixed, default: null },
   },
   { timestamps: true }
 );
@@ -38,6 +44,16 @@ const medicineSchema = new mongoose.Schema(
 medicineSchema.index({ sku: 1 }, { unique: true });
 medicineSchema.index({ genericName: 1, category: 1 });
 medicineSchema.index({ isActive: 1 });
+medicineSchema.index(
+  { sourceSystem: 1, sourceId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      sourceSystem: { $type: 'string' },
+      sourceId: { $type: 'string' },
+    },
+  }
+);
 
 const Medicine = mongoose.model('Medicine', medicineSchema);
 export default Medicine;

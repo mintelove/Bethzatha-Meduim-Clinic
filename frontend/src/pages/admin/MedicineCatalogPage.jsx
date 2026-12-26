@@ -35,6 +35,8 @@ import { useSocket } from '../../context/SocketContext';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
 import EditBatchModal from '../../components/admin/EditBatchModal';
+import CategoryManagementPanel from '../../components/admin/CategoryManagementPanel';
+import '../../styles/hana-category-management.css';
 
 const DOSAGE_FORMS = ['TABLET', 'CAPSULE', 'SYRUP', 'INJECTION', 'CREAM', 'DROPS', 'INHALER', 'OTHER'];
 const UNITS = ['TAB', 'CAP', 'BOTTLE', 'VIAL', 'TUBE', 'BOX', 'PACK', 'UNIT'];
@@ -114,8 +116,11 @@ export default function MedicineCatalogPage() {
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [categoryFilter, setCategoryFilter] = useState(() => searchParams.get('category') || 'ALL');
-  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || 'ALL');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || 'ACTIVE');
   const [availabilityFilter, setAvailabilityFilter] = useState(() => searchParams.get('availability') || 'ALL');
+  const [activeViewTab, setActiveViewTab] = useState(() =>
+    searchParams.get('tab') === 'categories' ? 'categories' : 'inventory'
+  );
   const deepLinkedMedicineId = searchParams.get('medicineId') || '';
   const [handledDeepMedId, setHandledDeepMedId] = useState('');
 
@@ -219,7 +224,7 @@ export default function MedicineCatalogPage() {
           category: categoryFilter,
           status: statusFilter,
           availability: availabilityFilter,
-          limit: 100,
+          limit: 250,
         }),
         storeService.listCategories(),
         storeService.listSuppliers({ status: 'ACTIVE' }).catch(() => []),
@@ -892,6 +897,46 @@ export default function MedicineCatalogPage() {
         <GlassNotification type={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />
       )}
 
+      {/* Hana Drug Shop View Tabs: Inventory | Categories */}
+      <div className="dsm-view-tabs" role="tablist" aria-label="Drug stock management views">
+        <div className="dsm-view-tabs__group">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeViewTab === 'inventory'}
+            className={`dsm-view-tab ${activeViewTab === 'inventory' ? 'is-active' : ''}`}
+            onClick={() => setActiveViewTab('inventory')}
+          >
+            <span>Drug Inventory</span>
+            <span className="dsm-tab-count">{medicines.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeViewTab === 'categories'}
+            className={`dsm-view-tab ${activeViewTab === 'categories' ? 'is-active' : ''}`}
+            onClick={() => setActiveViewTab('categories')}
+          >
+            <span>Categories</span>
+            <span className="dsm-tab-count">
+              {categories.filter((c) => c.isActive !== false).length}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {activeViewTab === 'categories' ? (
+        <CategoryManagementPanel
+          categories={categories}
+          onRefresh={loadData}
+          onViewCategoryDrugs={(catName) => {
+            setCategoryFilter(catName);
+            setActiveViewTab('inventory');
+          }}
+          onFeedback={setFeedback}
+        />
+      ) : (
+      <>
       {/* Organized Category Navigation Strip */}
       <GlassPanel>
         <div
@@ -922,7 +967,7 @@ export default function MedicineCatalogPage() {
                 onClick={() => setCategoryFilter(cat.nameEn)}
                 style={{ flexShrink: 0 }}
               >
-                {cat.nameEn}{typeof cat.medicineCount === 'number' ? ` (${cat.medicineCount})` : ''}
+                {cat.nameEn}{typeof cat.activeMedicineCount === 'number' ? ` (${cat.activeMedicineCount})` : typeof cat.medicineCount === 'number' ? ` (${cat.medicineCount})` : ''}
               </GlassButton>
             ))}
         </div>
@@ -1006,13 +1051,9 @@ export default function MedicineCatalogPage() {
               variant="secondary"
               leftIcon={<FolderCog size={15} />}
               style={isMobile ? { flex: 1, minHeight: '42px' } : undefined}
-              onClick={() => {
-                setEditingCat(null);
-                setCatForm({ code: '', nameEn: '', nameAm: '', description: '', isActive: true });
-                setCatManagerOpen(true);
-              }}
+              onClick={() => setActiveViewTab('categories')}
             >
-              Manage Categories ({categories.length})
+              Manage Categories ({categories.filter((c) => c.isActive !== false).length})
             </GlassButton>
             {!isMobile && (
               <GlassButton size="sm" leftIcon={<Plus size={15} />} onClick={openAddMedicine}>
@@ -1122,9 +1163,12 @@ export default function MedicineCatalogPage() {
           </div>
         )}
       </GlassPanel>
+      </>
+      )}
 
       {/* Prominent Mobile Floating Add Medicine Action Button */}
       {isMobile &&
+        activeViewTab === 'inventory' &&
         !manageMed &&
         !medModalOpen &&
         !catManagerOpen &&

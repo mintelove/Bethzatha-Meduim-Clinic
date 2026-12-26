@@ -160,8 +160,12 @@ export const saveLabResultSchema = z.object({
 export const finalizeLabReportSchema = z.preprocess(
   (v) => v ?? {},
   z.object({
-    recipientMode: z.enum(['ALL', 'SELECTED']).optional().default('ALL'),
+    recipientMode: z
+      .enum(['ALL', 'SELECTED', 'RETURN_TO_SENDER', 'ALL_OPD', 'DEFAULT_ADMIN', 'SPECIFIC_USER'])
+      .optional()
+      .default('ALL'),
     recipientDoctorIds: z.array(z.string().regex(objectIdRegex, 'Invalid OPD doctor ID.')).optional().default([]),
+    recipientUserId: z.string().regex(objectIdRegex, 'Invalid recipient user ID.').optional().nullable(),
   })
 );
 

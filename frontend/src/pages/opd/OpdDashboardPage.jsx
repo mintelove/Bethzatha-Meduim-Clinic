@@ -533,7 +533,7 @@ export default function OpdDashboardPage() {
           </GlassButton>
         </form>
         {patientResults.length > 0 && (
-          <div style={{ marginTop: '0.75rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.55rem' }}>
+          <div style={{ marginTop: '0.75rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '0.55rem' }}>
             {patientResults.map((pt) => {
               const toneMeta = pt.currentStatus ? getPatientStatusToneMeta(pt.currentStatus.tone) : null;
               return (

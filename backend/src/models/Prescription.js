@@ -18,6 +18,11 @@ const prescriptionSchema = new mongoose.Schema(
       ref: 'Consultation',
       default: null,
     },
+    admissionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Admission',
+      default: null,
+    },
     doctorId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

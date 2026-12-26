@@ -27,6 +27,8 @@ import {
 import { labService } from '../../services/lab.service';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
+import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import {
   ParameterReferenceRangeEditor,
   InterpretationConfigAndPreview,
@@ -63,6 +65,7 @@ const ACCENT_COLORS = [
 export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
   const { t } = useTranslation();
   const isLabStaff = roleMode === 'LABORATORY';
+  const isMobile = useIsMobile(768);
 
   const [catalog, setCatalog] = useState({ categories: [], tests: [] });
   const [loading, setLoading] = useState(true);
@@ -564,7 +567,7 @@ export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
           <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Click a category to filter tests or edit its details</span>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: '0.65rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: '0.65rem' }}>
           {(catalog.categories || []).map((cat) => {
             const cnt = categoryTestCounts[cat._id] || { total: 0, active: 0 };
             const isSelected = filterCategoryId === cat._id;
@@ -631,7 +634,7 @@ export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))',
             gap: '0.75rem',
             marginBottom: '1rem',
             alignItems: 'end',
@@ -689,10 +692,13 @@ export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
           />
         </div>
 
-        <GlassTable
-          loading={loading}
-          emptyText="No laboratory or radiology tests match the selected filters."
-          columns={[
+        {/* Desktop Table (>768px) vs Dedicated Mobile Lab Pricing & Catalog Cards (<=768px) */}
+        {!isMobile ? (
+          <GlassTable
+            loading={loading}
+            emptyText="No laboratory or radiology tests match the selected filters."
+            rowKey="_id"
+            columns={[
             { key: 'code', header: 'Code', render: (r) => <code>{r.code}</code> },
             {
               key: 'nameEn',
@@ -835,6 +841,151 @@ export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
           ]}
           rows={filteredTests}
         />
+        ) : (
+          <div className="lab-catalog-mobile-cards" data-testid="lab-catalog-mobile-cards">
+            {loading ? (
+              <ClinicLoadingAnimation variant="modal" label="Loading lab pricing & catalog" />
+            ) : filteredTests.length === 0 ? (
+              <p style={{ textAlign: 'center', padding: '1.35rem', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+                No laboratory or radiology tests match the selected filters.
+              </p>
+            ) : (
+              filteredTests.map((r) => {
+                const components = r.resolvedIncludedComponents?.length
+                  ? r.resolvedIncludedComponents
+                  : r.includedComponents || [];
+                return (
+                  <GlassCard key={r._id} className="lab-catalog-mobile-card" data-testid={`lab-catalog-card-${r.code}`}>
+                    <div className="lab-catalog-mobile-card__head">
+                      <div className="lab-catalog-mobile-card__title-wrap">
+                        <div style={{ fontWeight: 800, fontSize: '0.92rem', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                          {r.isPackage ? (
+                            <PackageCheck size={14} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+                          ) : r.individuallySelectable === false ? (
+                            <Lock size={13} style={{ color: 'var(--status-warning)', flexShrink: 0 }} />
+                          ) : (
+                            <FlaskConical size={13} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+                          )}
+                          <span style={{ wordBreak: 'break-word' }}>{r.nameEn}</span>
+                        </div>
+                        {r.nameAm ? (
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{r.nameAm}</div>
+                        ) : null}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.18rem' }}>
+                          <code>{r.code}</code>
+                          {r.isPackage ? (
+                            <span
+                              className="glass-sidebar__badge"
+                              style={{ background: 'rgba(6, 182, 212, 0.18)', color: 'var(--accent-primary)', fontWeight: 800 }}
+                            >
+                              PACKAGE
+                            </span>
+                          ) : r.individuallySelectable === false ? (
+                            <span
+                              className="glass-sidebar__badge"
+                              style={{ background: 'rgba(245, 158, 11, 0.16)', color: 'var(--status-warning)' }}
+                            >
+                              {r.parentPackageId?.nameEn ? `IN ${r.parentPackageId.code || 'PKG'}` : 'COMPONENT'}
+                            </span>
+                          ) : (
+                            <span
+                              className="glass-sidebar__badge"
+                              style={{ background: 'rgba(16, 185, 129, 0.14)', color: 'var(--status-success)' }}
+                            >
+                              INDIVIDUAL
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <span
+                        className="glass-sidebar__badge"
+                        style={
+                          r.isActive
+                            ? { background: 'var(--status-success-bg)', color: 'var(--status-success)', flexShrink: 0 }
+                            : { background: 'var(--status-danger-bg)', color: 'var(--status-danger)', flexShrink: 0 }
+                        }
+                      >
+                        {r.isActive ? 'ACTIVE' : 'INACTIVE'}
+                      </span>
+                    </div>
+
+                    {r.isPackage && components.length > 0 && (
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                        <strong>Includes:</strong> {components.join(', ')}
+                      </div>
+                    )}
+
+                    <div className="lab-catalog-mobile-card__metrics">
+                      <div className="lab-catalog-mobile-card__metric">
+                        <span className="glass-table-card__label">Price (ETB)</span>
+                        <div className="glass-table-card__value">
+                          {r.price !== null && r.price !== undefined ? (
+                            <strong className="tabular-nums" style={{ color: 'var(--accent-primary)', fontSize: '0.9rem' }}>
+                              {Number(r.price).toLocaleString()} ETB
+                            </strong>
+                          ) : (
+                            <span
+                              className="glass-sidebar__badge"
+                              style={{ background: 'rgba(245, 158, 11, 0.14)', color: 'var(--status-warning)' }}
+                            >
+                              Not Configured
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="lab-catalog-mobile-card__metric">
+                        <span className="glass-table-card__label">Category</span>
+                        <div className="glass-table-card__value">{r.categoryId?.nameEn || '—'}</div>
+                      </div>
+
+                      <div className="lab-catalog-mobile-card__metric">
+                        <span className="glass-table-card__label">Sample</span>
+                        <div className="glass-table-card__value">{r.sampleType || '—'}</div>
+                      </div>
+
+                      <div className="lab-catalog-mobile-card__metric">
+                        <span className="glass-table-card__label">Parameters</span>
+                        <div className="glass-table-card__value">{r.parameterTemplates?.length || 0} configured</div>
+                      </div>
+                    </div>
+
+                    {/* Immediate Action Controls — Zero Horizontal Scrolling Required */}
+                    <div className="lab-catalog-mobile-card__actions">
+                      <GlassButton
+                        size="sm"
+                        variant="primary"
+                        leftIcon={<Edit3 size={13} />}
+                        onClick={() => openEditTest(r)}
+                      >
+                        {isLabStaff ? 'Edit Ranges' : 'Edit / Price'}
+                      </GlassButton>
+                      <GlassButton
+                        size="sm"
+                        variant="secondary"
+                        leftIcon={<Power size={13} />}
+                        onClick={() => handleToggleTestActive(r)}
+                      >
+                        {r.isActive ? 'Deactivate' : 'Activate'}
+                      </GlassButton>
+                      {!isLabStaff && (
+                        <GlassButton
+                          size="sm"
+                          variant="ghost"
+                          leftIcon={<Trash2 size={13} />}
+                          onClick={() => handleDeleteTest(r)}
+                        >
+                          Delete
+                        </GlassButton>
+                      )}
+                    </div>
+                  </GlassCard>
+                );
+              })
+            )}
+          </div>
+        )}
       </GlassPanel>
 
       {/* Category Modal */}
@@ -843,7 +994,7 @@ export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
         onClose={() => setCatOpen(false)}
         title={editingCategory ? `Edit Category · ${editingCategory.nameEn}` : 'Add Test Category'}
       >
-        <form onSubmit={handleSaveCategory} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleSaveCategory} className="bmc-form">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: '0.75rem' }}>
             <GlassInput
               label="Code *"
@@ -918,7 +1069,7 @@ export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
         title={editingTest ? `Edit ${editingTest.nameEn}` : 'Add Laboratory / Radiology Test'}
         size="lg"
       >
-        <form onSubmit={handleSaveTest} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleSaveTest} className="bmc-form">
           <div className="catalog-grid-2">
             <GlassInput
               label="Code *"
@@ -1054,7 +1205,7 @@ export default function LabCatalogPage({ roleMode = 'ADMIN' }) {
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: '1.1rem', flexWrap: 'wrap' }}>
+            <div className="bmc-form-meta-row">
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.85rem' }}>
                 <input
                   type="checkbox"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
@@ -56,13 +56,14 @@ export default function AdvancedSearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const role = auth?.user?.role || 'RECEPTIONIST';
-  const canReactivate = ['RECEPTIONIST', 'SYSTEM_ADMIN'].includes(role);
-  const canStartConsultation = ['OPD_DOCTOR', 'SYSTEM_ADMIN'].includes(role);
+  const canReactivate = ['RECEPTIONIST', 'SYSTEM_ADMIN', 'DEVELOPER'].includes(role);
+  const canStartConsultation = ['OPD_DOCTOR', 'SYSTEM_ADMIN', 'DEVELOPER'].includes(role);
   const initialQuery = searchParams.get('q') || '';
 
   const [entity, setEntity] = useState('PATIENTS');
   const [allowedEntities, setAllowedEntities] = useState(['PATIENTS']);
   const [q, setQ] = useState(initialQuery);
+  const [debouncedQ, setDebouncedQ] = useState(initialQuery);
   const [page, setPage] = useState(1);
   const [items, setItems] = useState([]);
   const [meta, setMeta] = useState({ page: 1, totalPages: 1, total: 0 });
@@ -71,20 +72,36 @@ export default function AdvancedSearchPage() {
   const [historyPatientId, setHistoryPatientId] = useState(null);
   const [reactivatePatient, setReactivatePatient] = useState(null);
   const [startingPatientId, setStartingPatientId] = useState(null);
+  const searchSeqRef = useRef(0);
+  const startingLockRef = useRef(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQ(q.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [q]);
 
   const handleStartConsultation = async (e, patient) => {
+    e.preventDefault();
     e.stopPropagation();
-    if (!patient?._id || startingPatientId) return;
-    setStartingPatientId(patient._id);
+    const targetId = patient?._id;
+    if (!targetId || startingLockRef.current || startingPatientId) return;
+    startingLockRef.current = true;
+    setStartingPatientId(targetId);
     setError('');
     try {
-      const res = await opdService.startConsultationForPatient(patient._id);
-      if (res?.visit?._id) {
-        navigate(`/opd/consultation/${res.visit._id}`);
+      const res = await opdService.startConsultationForPatient(targetId);
+      const visitId = res?.visit?._id;
+      if (!visitId) {
+        setError('Unable to open consultation workspace — visit ID missing.');
+        return;
       }
+      navigate(`/opd/consultation/${visitId}`);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to start consultation.');
+      setError(err.response?.data?.message || err.message || 'Failed to start consultation.');
     } finally {
+      startingLockRef.current = false;
       setStartingPatientId(null);
     }
   };
@@ -93,30 +110,34 @@ export default function AdvancedSearchPage() {
     const paramQ = searchParams.get('q');
     if (paramQ !== null && paramQ !== q) {
       setQ(paramQ);
+      setDebouncedQ(paramQ.trim());
       setPage(1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   const runSearch = useCallback(async () => {
+    const seq = ++searchSeqRef.current;
     setLoading(true);
     setError('');
     try {
       const res = await advancedService.search({
-        q: q.trim() || undefined,
+        q: debouncedQ || undefined,
         entity,
         page,
         limit: 20,
       });
+      if (seq !== searchSeqRef.current) return;
       setItems(res.data?.items || []);
       if (res.data?.allowedEntities?.length) setAllowedEntities(res.data.allowedEntities);
       setMeta(res.meta || { page: 1, totalPages: 1, total: 0 });
     } catch (err) {
+      if (seq !== searchSeqRef.current) return;
       setError(err.response?.data?.message || 'Search failed.');
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) setLoading(false);
     }
-  }, [entity, q, page]);
+  }, [entity, debouncedQ, page]);
 
   useEffect(() => {
     runSearch();

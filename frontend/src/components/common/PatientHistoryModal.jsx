@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ClinicLoadingAnimation } from './ClinicLoadingAnimation';
 import {
@@ -23,6 +23,7 @@ import {
   PlayCircle,
   Eye,
   RefreshCw,
+  BedDouble,
 } from 'lucide-react';
 import {
   GlassCard,
@@ -32,6 +33,17 @@ import {
 } from '../glass';
 import LabReportPreviewModal from '../lab/LabReportPreviewModal';
 import ReactivatePatientCardModal from './ReactivatePatientCardModal';
+import {
+  VitalSignsTable,
+  FullLabReportDetailView,
+  FullUltrasoundDetailView,
+  FullPrescriptionDetailView,
+  FullAdmissionDetailView,
+  FullConsultationDetailView,
+  AdmissionsHistorySection,
+  UnifiedClinicalTimelinePanel,
+  NestedDetailBackBar,
+} from './PatientHistoryDetailViews';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { advancedService } from '../../services/advanced.service';
@@ -56,10 +68,11 @@ const TABS_BY_SCOPE = {
     { key: 'PHARMACY', label: 'Rx Payment & Dispensing', Icon: Pill },
   ],
   OPD_CLINICAL: [
-    { key: 'TIMELINE', label: 'Timeline & Visits', Icon: Stethoscope },
+    { key: 'TIMELINE', label: 'Overview & Timeline', Icon: Stethoscope },
     { key: 'CONSULTATIONS', label: 'Consultations & Vitals', Icon: Activity },
-    { key: 'DIAGNOSTICS', label: 'Lab, Radiology & Ultrasound', Icon: FlaskConical },
-    { key: 'PHARMACY', label: 'Prescriptions & Dispensing', Icon: Pill },
+    { key: 'DIAGNOSTICS', label: 'Lab, US, CT & MRI', Icon: FlaskConical },
+    { key: 'PHARMACY', label: 'Prescriptions & Meds', Icon: Pill },
+    { key: 'ADMISSIONS', label: 'Admissions & Beds', Icon: BedDouble },
     { key: 'APPOINTMENTS', label: 'Appointments', Icon: CalendarClock },
   ],
   LABORATORY_DIAGNOSTICS: [
@@ -68,10 +81,11 @@ const TABS_BY_SCOPE = {
     { key: 'RADIOLOGY', label: 'Radiology & Ultrasound', Icon: ScanLine },
   ],
   ADMIN_FULL: [
-    { key: 'OVERVIEW', label: 'Activity Timeline', Icon: Activity },
+    { key: 'OVERVIEW', label: 'Overview & Timeline', Icon: Activity },
     { key: 'VISITS', label: 'Visits & Appointments', Icon: CalendarClock },
-    { key: 'CLINICAL', label: 'OPD Clinical Records', Icon: Stethoscope },
-    { key: 'DIAGNOSTICS', label: 'Lab, Radiology & Ultrasound', Icon: FlaskConical },
+    { key: 'CLINICAL', label: 'Consultations & Vitals', Icon: Stethoscope },
+    { key: 'DIAGNOSTICS', label: 'Lab, US, CT & MRI', Icon: FlaskConical },
+    { key: 'ADMISSIONS', label: 'Admissions & Beds', Icon: BedDouble },
     { key: 'FINANCE', label: 'Pharmacy & Finance', Icon: CreditCard },
     { key: 'AUDIT', label: 'Audit Trail', Icon: ShieldAlert },
   ],
@@ -400,13 +414,58 @@ export default function PatientHistoryModal({
   const [previewLabRequestId, setPreviewLabRequestId] = useState(null);
   const [expandedUltrasoundIds, setExpandedUltrasoundIds] = useState([]);
   const [reactivateOpen, setReactivateOpen] = useState(false);
+  const [detailPreview, setDetailPreview] = useState(null);
+  const scrollBodyRef = useRef(null);
+  const savedScrollTopRef = useRef(0);
+  const startingLockRef = useRef(false);
 
-  const canStartConsultation = ['OPD_DOCTOR', 'SYSTEM_ADMIN'].includes(role);
-  const canReactivateCard = ['RECEPTIONIST', 'SYSTEM_ADMIN'].includes(role);
+  const canStartConsultation = ['OPD_DOCTOR', 'SYSTEM_ADMIN', 'DEVELOPER'].includes(role);
+  const canReactivateCard = ['RECEPTIONIST', 'SYSTEM_ADMIN', 'DEVELOPER'].includes(role);
+
+  const openNestedDetail = useCallback((type, record, title = 'Full Record Details') => {
+    if (scrollBodyRef.current) {
+      savedScrollTopRef.current = scrollBodyRef.current.scrollTop;
+      scrollBodyRef.current.scrollTop = 0;
+    }
+    setDetailPreview({ type, record, title });
+  }, []);
+
+  const closeNestedDetail = useCallback(() => {
+    setDetailPreview(null);
+    window.requestAnimationFrame(() => {
+      if (scrollBodyRef.current) {
+        scrollBodyRef.current.scrollTop = savedScrollTopRef.current;
+      }
+    });
+  }, []);
+
+  const handleTimelineRecordSelect = useCallback(
+    (item) => {
+      if (!data || !item) return;
+      if (item.entityType === 'LAB_REQUEST') {
+        const rec = (data.labRequests || []).find((r) => String(r._id) === String(item.entityId));
+        if (rec) openNestedDetail('LAB', rec, `${rec.requestNumber} — ${item.recordType}`);
+      } else if (item.entityType === 'ULTRASOUND_REPORT') {
+        const rec = (data.ultrasoundReports || []).find((u) => String(u._id) === String(item.entityId));
+        if (rec) openNestedDetail('ULTRASOUND', rec, `${rec.reportNumber || ''} — ${rec.reportTitle || rec.examinationType}`);
+      } else if (item.entityType === 'PRESCRIPTION') {
+        const rec = (data.prescriptions || []).find((rx) => String(rx._id) === String(item.entityId));
+        if (rec) openNestedDetail('PRESCRIPTION', rec, `Prescription ${rec.prescriptionNumber}`);
+      } else if (item.entityType === 'ADMISSION') {
+        const rec = (data.admissions || []).find((a) => String(a._id) === String(item.entityId));
+        if (rec) openNestedDetail('ADMISSION', rec, `Admission ${rec.admissionNumber}`);
+      } else if (item.entityType === 'CONSULTATION' || item.entityType === 'VITALS') {
+        const entry = (data.visitTimeline || []).find((vt) => String(vt.visit?._id) === String(item.visitId));
+        if (entry) openNestedDetail('CONSULTATION', entry, `OPD Visit ${entry.visit?.visitNumber || ''}`);
+      }
+    },
+    [data, openNestedDetail]
+  );
 
   const handleStartNewConsultation = async () => {
     const targetId = data?.patient?._id || patientId;
-    if (!targetId || startingConsultation) return;
+    if (!targetId || startingLockRef.current || startingConsultation) return;
+    startingLockRef.current = true;
     setStartingConsultation(true);
     setStartError('');
     try {
@@ -420,9 +479,10 @@ export default function PatientHistoryModal({
       navigate(`/opd/consultation/${visitId}`);
     } catch (err) {
       setStartError(
-        err.response?.data?.message || 'Failed to start new consultation from patient history.'
+        err.response?.data?.message || err.message || 'Failed to start new consultation from patient history.'
       );
     } finally {
+      startingLockRef.current = false;
       setStartingConsultation(false);
     }
   };
@@ -460,9 +520,11 @@ export default function PatientHistoryModal({
 
   useEffect(() => {
     if (isOpen && patientId) {
+      setDetailPreview(null);
       loadHistory();
     } else if (!isOpen) {
       setHistoryFilter('');
+      setDetailPreview(null);
     }
   }, [isOpen, patientId, loadHistory]);
 
@@ -473,8 +535,12 @@ export default function PatientHistoryModal({
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && onClose) {
-        onClose();
+      if (e.key === 'Escape') {
+        if (detailPreview) {
+          closeNestedDetail();
+        } else if (onClose) {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -482,7 +548,7 @@ export default function PatientHistoryModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, detailPreview, closeNestedDetail]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -630,81 +696,116 @@ export default function PatientHistoryModal({
       }}
     >
       <div className="phm-dialog">
-        {/* Sticky Patient Header */}
-        <div className="phm-sticky-header">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
-            <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900 }}>
-                  {patient?.fullName || 'Patient History'}
-                </h2>
-                {patient?.patientCode && <code>{patient.patientCode}</code>}
-                {accessScope && (
-                  <span className="glass-sidebar__badge">
-                    <UserCheck size={11} style={{ marginRight: 4 }} />
-                    {SCOPE_LABELS[accessScope] || role}
-                  </span>
-                )}
+        {/* Pinned Top Bar: Patient Name + Patient ID + Close Button */}
+        <div className="phm-header-top">
+          <div className="phm-title-row">
+            <h2 className="phm-patient-name">
+              {patient?.fullName || 'Patient History'}
+            </h2>
+            {patient?.patientCode && <code className="phm-patient-code">{patient.patientCode}</code>}
+          </div>
+
+          <GlassButton
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="phm-close-btn"
+            onClick={onClose}
+            aria-label="Close patient history"
+            data-testid="phm-close-btn"
+          >
+            <X size={18} />
+          </GlassButton>
+        </div>
+
+        {/* Patient Badges, Demographics, Actions, Latest Activity, Search & History Navigation */}
+        <div className="phm-header-meta">
+          <div className="phm-meta-split">
+            <div className="phm-meta-left">
+              <div className="phm-badges-row">
                 {currentStatus && (
                   <span className={`patient-status-pill ${toneMeta.className}`} data-testid="phm-current-status">
-                    <span style={{ width: 7, height: 7, borderRadius: '999px', background: toneMeta.dotColor }} />
-                    {currentStatus.label}
+                    <span style={{ width: 7, height: 7, borderRadius: '999px', background: toneMeta.dotColor, flexShrink: 0 }} />
+                    <span>{currentStatus.label}</span>
+                  </span>
+                )}
+                {accessScope && (
+                  <span className="glass-sidebar__badge phm-scope-badge">
+                    <UserCheck size={11} style={{ flexShrink: 0 }} />
+                    <span>{SCOPE_LABELS[accessScope] || role}</span>
                   </span>
                 )}
               </div>
 
               {patient && (
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.25rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                  <span>Sex: <strong>{patient.sex || '—'}</strong></span>
-                  <span>Age: <strong>{patient.ageYears != null ? `${patient.ageYears} yrs` : '—'}</strong></span>
-                  <span>Phone: <strong>{patient.phone || '—'}</strong></span>
-                  {patient.address && <span>Address: <strong>{patient.address}</strong></span>}
+                <div className="phm-demographics-grid" data-testid="phm-demographics-grid">
+                  <div className="phm-demo-cell">
+                    <span className="phm-demo-cell__label">Sex</span>
+                    <strong className="phm-demo-cell__val">{patient.sex || '—'}</strong>
+                  </div>
+                  <div className="phm-demo-cell">
+                    <span className="phm-demo-cell__label">Age</span>
+                    <strong className="phm-demo-cell__val">{patient.ageYears != null ? `${patient.ageYears} yrs` : '—'}</strong>
+                  </div>
+                  <div className="phm-demo-cell">
+                    <span className="phm-demo-cell__label">Phone</span>
+                    <strong className="phm-demo-cell__val">{patient.phone || '—'}</strong>
+                  </div>
+                  {patient.address && (
+                    <div className="phm-demo-cell">
+                      <span className="phm-demo-cell__label">Address</span>
+                      <strong className="phm-demo-cell__val">{patient.address}</strong>
+                    </div>
+                  )}
                   {patient.registrationDate && (
-                    <span>Registered: <strong>{new Date(patient.registrationDate).toLocaleDateString()}</strong></span>
+                    <div className="phm-demo-cell">
+                      <span className="phm-demo-cell__label">Registered</span>
+                      <strong className="phm-demo-cell__val">{new Date(patient.registrationDate).toLocaleDateString()}</strong>
+                    </div>
                   )}
                 </div>
               )}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              {data && canReactivateCard && ['RECEPTION', 'ADMIN_FULL'].includes(accessScope) && (
-                <GlassButton
-                  type="button"
-                  size="sm"
-                  variant="primary"
-                  disabled={modalHasActiveVisit || modalHasUnpaidInitial}
-                  leftIcon={<RefreshCw size={14} />}
-                  title={
-                    modalHasActiveVisit
-                      ? 'Patient already has an active visit'
+            {data && (
+              <div className="phm-actions-bar">
+                {canReactivateCard && ['RECEPTION', 'ADMIN_FULL'].includes(accessScope) && (
+                  <GlassButton
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    disabled={modalHasActiveVisit || modalHasUnpaidInitial}
+                    leftIcon={<RefreshCw size={14} />}
+                    title={
+                      modalHasActiveVisit
+                        ? 'Patient already has an active visit'
+                        : modalHasUnpaidInitial
+                        ? 'Initial registration payment pending in Cashier'
+                        : 'Reactivate returning patient card (0.00 ETB registration fee)'
+                    }
+                    onClick={() => setReactivateOpen(true)}
+                    data-testid="phm-reactivate-card-btn"
+                  >
+                    {modalHasActiveVisit
+                      ? 'Active Visit'
                       : modalHasUnpaidInitial
-                      ? 'Initial registration payment pending in Cashier'
-                      : 'Reactivate returning patient card (0.00 ETB registration fee)'
-                  }
-                  onClick={() => setReactivateOpen(true)}
-                  data-testid="phm-reactivate-card-btn"
-                >
-                  {modalHasActiveVisit
-                    ? 'Active Visit'
-                    : modalHasUnpaidInitial
-                    ? 'Reg Unpaid'
-                    : 'Reactivate Patient Card'}
-                </GlassButton>
-              )}
-              {data && canStartConsultation && ['OPD_CLINICAL', 'ADMIN_FULL'].includes(accessScope) && (
-                <GlassButton
-                  type="button"
-                  size="sm"
-                  variant="primary"
-                  loading={startingConsultation}
-                  leftIcon={<PlayCircle size={14} />}
-                  onClick={handleStartNewConsultation}
-                  data-testid="phm-start-consultation-btn"
-                >
-                  Start New Consultation / Investigation
-                </GlassButton>
-              )}
-              {data && (
+                      ? 'Reg Unpaid'
+                      : 'Reactivate Patient Card'}
+                  </GlassButton>
+                )}
+                {canStartConsultation && ['OPD_CLINICAL', 'ADMIN_FULL'].includes(accessScope) && (
+                  <GlassButton
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    loading={startingConsultation}
+                    leftIcon={<PlayCircle size={14} />}
+                    onClick={handleStartNewConsultation}
+                    data-testid="phm-start-consultation-btn"
+                  >
+                    Start New Consultation / Investigation
+                  </GlassButton>
+                )}
                 <GlassButton
                   type="button"
                   size="sm"
@@ -715,39 +816,27 @@ export default function PatientHistoryModal({
                 >
                   Print History
                 </GlassButton>
-              )}
-              <GlassButton
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={onClose}
-                aria-label="Close patient history"
-                data-testid="phm-close-btn"
-              >
-                <X size={18} />
-              </GlassButton>
-            </div>
+              </div>
+            )}
           </div>
 
           {startError && (
-            <div style={{ marginTop: '0.5rem' }}>
-              <GlassNotification
-                type="danger"
-                message={startError}
-                onDismiss={() => setStartError('')}
-              />
-            </div>
+            <GlassNotification
+              type="danger"
+              message={startError}
+              onDismiss={() => setStartError('')}
+            />
           )}
 
           {latestActivity && (
-            <div className="patient-latest-activity-strip" style={{ padding: '0.45rem 0.65rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+            <div className="patient-latest-activity-strip phm-latest-strip">
+              <div className="phm-latest-strip__row">
+                <div className="phm-latest-strip__title">
                   {latestActivity.isRecent && <span className="activity-new-tag">NEW</span>}
-                  <strong style={{ fontSize: '0.8rem' }}>{latestActivity.title}</strong>
-                  <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>— {latestActivity.description}</span>
+                  <strong>{latestActivity.title}</strong>
+                  <span className="phm-latest-strip__desc">— {latestActivity.description}</span>
                 </div>
-                <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                <span className="phm-latest-strip__meta">
                   <Building2 size={11} /> {latestActivity.department} · <Clock size={11} /> {formatRelativeTime(latestActivity.timestamp)}
                 </span>
               </div>
@@ -757,12 +846,12 @@ export default function PatientHistoryModal({
           {data && (
             <div className="phm-search-row">
               <div className="phm-history-search">
-                <Search size={14} style={{ color: '#a3e635', flexShrink: 0 }} />
+                <Search size={15} style={{ color: '#a3e635', flexShrink: 0 }} />
                 <input
                   type="text"
                   data-testid="phm-search-input"
                   aria-label="Search within patient history"
-                  placeholder="Search within authorized history (visit #, medicine, test, diagnosis, invoice)..."
+                  placeholder="Search history (visit #, test, drug, diagnosis)..."
                   value={historyFilter}
                   onChange={(e) => setHistoryFilter(e.target.value)}
                 />
@@ -771,25 +860,28 @@ export default function PatientHistoryModal({
                     type="button"
                     aria-label="Clear history search"
                     onClick={() => setHistoryFilter('')}
-                    style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', display: 'inline-flex' }}
+                    style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', display: 'inline-flex', padding: '0.2rem' }}
                   >
-                    <X size={13} />
+                    <X size={14} />
                   </button>
                 )}
               </div>
 
-              <div className="patient-detail-tabs" role="tablist" style={{ flex: '1 1 100%' }}>
+              <div className="phm-nav-tabs" role="tablist" aria-label="Patient history sections">
                 {tabs.map(({ key, label, Icon }) => (
                   <button
                     key={key}
                     type="button"
                     role="tab"
                     aria-selected={activeTab === key}
-                    className={`patient-detail-tab ${activeTab === key ? 'patient-detail-tab--active' : ''}`}
-                    onClick={() => setActiveTab(key)}
+                    className={`phm-nav-tab ${activeTab === key ? 'phm-nav-tab--active' : ''}`}
+                    onClick={() => {
+                      setDetailPreview(null);
+                      setActiveTab(key);
+                    }}
                   >
-                    <Icon size={13} />
-                    {label}
+                    <Icon size={14} className="phm-nav-tab__icon" />
+                    <span className="phm-nav-tab__label">{label}</span>
                   </button>
                 ))}
               </div>
@@ -798,7 +890,7 @@ export default function PatientHistoryModal({
         </div>
 
         {/* Scrollable History Content (Isolated from Background Page) */}
-        <div className="phm-scroll-body">
+        <div className="phm-scroll-body" ref={scrollBodyRef}>
           {loading && !data ? (
             <ClinicLoadingAnimation
               variant="modal"
@@ -815,7 +907,7 @@ export default function PatientHistoryModal({
               {/* RECEPTION SCOPE */}
               {accessScope === 'RECEPTION' && (
                 <>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.65rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))', gap: '0.65rem' }}>
                     <GlassCard style={{ padding: '0.65rem 0.85rem' }}>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Registration Fee Status</div>
                       <strong style={{ color: data.registrationPaymentStatus?.status === 'PAID' ? 'var(--status-success)' : 'var(--status-warning)' }}>
@@ -943,9 +1035,81 @@ export default function PatientHistoryModal({
                 </>
               )}
 
+              {/* NESTED FULL-DETAIL PREVIEW OVERLAY (preserves tab & scroll position on Back) */}
+              {detailPreview ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                  <NestedDetailBackBar title={detailPreview.title} onBack={closeNestedDetail} />
+                  {detailPreview.type === 'LAB' && (
+                    <FullLabReportDetailView
+                      report={detailPreview.record}
+                      patient={data.patient}
+                      clinicInfo={data.clinicInfo}
+                      onOpenPdfModal={(reqId) => setPreviewLabRequestId(reqId)}
+                    />
+                  )}
+                  {detailPreview.type === 'ULTRASOUND' && (
+                    <FullUltrasoundDetailView
+                      report={detailPreview.record}
+                      patient={data.patient}
+                      clinicInfo={data.clinicInfo}
+                    />
+                  )}
+                  {detailPreview.type === 'PRESCRIPTION' && (
+                    <FullPrescriptionDetailView
+                      prescription={detailPreview.record}
+                      patient={data.patient}
+                      clinicInfo={data.clinicInfo}
+                    />
+                  )}
+                  {detailPreview.type === 'ADMISSION' && (
+                    <FullAdmissionDetailView
+                      admission={detailPreview.record}
+                      patient={data.patient}
+                      clinicInfo={data.clinicInfo}
+                    />
+                  )}
+                  {detailPreview.type === 'CONSULTATION' && (
+                    <FullConsultationDetailView
+                      entry={detailPreview.record}
+                      patient={data.patient}
+                      clinicInfo={data.clinicInfo}
+                      onOpenLab={(lr) => openNestedDetail('LAB', lr, `${lr.requestNumber} — Laboratory Report`)}
+                      onOpenUltrasound={(us) => openNestedDetail('ULTRASOUND', us, `${us.reportNumber || ''} — ${us.reportTitle || us.examinationType}`)}
+                      onOpenPrescription={(rx) => openNestedDetail('PRESCRIPTION', rx, `Prescription ${rx.prescriptionNumber}`)}
+                    />
+                  )}
+                </div>
+              ) : (
+              <>
               {/* OPD CLINICAL SCOPE */}
               {accessScope === 'OPD_CLINICAL' && (
                 <>
+                  {/* Compact Overview Counters */}
+                  <div className="phm-overview-grid" data-testid="phm-opd-overview-counters">
+                    <div className="phm-overview-pill">
+                      <span className="phm-overview-pill__label">Consultations</span>
+                      <span className="phm-overview-pill__val">{data.summary?.totalConsultations ?? data.visitTimeline?.length ?? 0}</span>
+                    </div>
+                    <div className="phm-overview-pill">
+                      <span className="phm-overview-pill__label">Lab Reports</span>
+                      <span className="phm-overview-pill__val" style={{ color: '#34d399' }}>{data.summary?.totalLabRequests ?? data.labRequests?.length ?? 0}</span>
+                    </div>
+                    <div className="phm-overview-pill">
+                      <span className="phm-overview-pill__label">US / CT / MRI</span>
+                      <span className="phm-overview-pill__val" style={{ color: '#7dd3fc' }}>
+                        {(data.ultrasoundReports?.length || 0) + (data.radiologyReports?.length || 0)}
+                      </span>
+                    </div>
+                    <div className="phm-overview-pill">
+                      <span className="phm-overview-pill__label">Prescriptions</span>
+                      <span className="phm-overview-pill__val" style={{ color: '#fcd34d' }}>{data.prescriptions?.length ?? 0}</span>
+                    </div>
+                    <div className="phm-overview-pill">
+                      <span className="phm-overview-pill__label">Bed Admissions</span>
+                      <span className="phm-overview-pill__val" style={{ color: '#5eead4' }}>{data.admissions?.length ?? 0}</span>
+                    </div>
+                  </div>
+
                   {data.allergies?.length > 0 && (
                     <GlassNotification
                       type="warning"
@@ -970,38 +1134,88 @@ export default function PatientHistoryModal({
 
                   {activeTab === 'TIMELINE' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                      <div className="phm-section-header phm-section-header--cyan">
-                        <span>Chronological Activity Timeline ({data.activityTimeline?.length || 0})</span>
-                      </div>
-                      <TimelineEventsList events={data.activityTimeline || []} filterNeedle={needle} />
+                      {Array.isArray(data.unifiedTimeline) && data.unifiedTimeline.length > 0 && (
+                        <>
+                          <div className="phm-section-header phm-section-header--cyan">
+                            <span>Complete Chronological Medical Timeline ({data.unifiedTimeline.length})</span>
+                          </div>
+                          <UnifiedClinicalTimelinePanel
+                            timeline={data.unifiedTimeline}
+                            globalSearch={needle}
+                            onSelectRecord={handleTimelineRecordSelect}
+                          />
+                        </>
+                      )}
 
                       <div className="phm-section-header phm-section-header--purple">
-                        <span>Clinical Visits ({data.visitTimeline?.length || 0})</span>
+                        <span>Clinical Visits &amp; Encounters ({data.visitTimeline?.length || 0})</span>
                       </div>
                       <ExpandableClinicalVisits
                         visitTimeline={data.visitTimeline || []}
                         filterNeedle={needle}
                         expandedVisitIds={expandedVisitIds}
                         onToggle={toggleVisitExpand}
-                        onPreviewLabReport={(reqId) => setPreviewLabRequestId(reqId)}
+                        onPreviewLabReport={(reqId) => {
+                          const found = (data.labRequests || []).find((r) => String(r._id) === String(reqId));
+                          if (found) openNestedDetail('LAB', found, `${found.requestNumber} — Laboratory Report`);
+                          else setPreviewLabRequestId(reqId);
+                        }}
                       />
                     </div>
                   )}
 
                   {activeTab === 'CONSULTATIONS' && (
-                    <ExpandableClinicalVisits
-                      visitTimeline={data.visitTimeline || []}
-                      filterNeedle={needle}
-                      expandedVisitIds={expandedVisitIds}
-                      onToggle={toggleVisitExpand}
-                      onPreviewLabReport={(reqId) => setPreviewLabRequestId(reqId)}
-                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                      {data.vitalSigns?.length > 0 && (
+                        <GlassCard style={{ padding: '0.8rem 0.95rem' }}>
+                          <div className="phm-section-header phm-section-header--cyan" style={{ marginBottom: '0.5rem' }}>
+                            <span>All Recorded Vital Signs ({data.vitalSigns.length})</span>
+                          </div>
+                          <VitalSignsTable vitals={data.vitalSigns} />
+                        </GlassCard>
+                      )}
+                      <div className="phm-section-header phm-section-header--purple">
+                        <span>All Previous Consultations ({data.visitTimeline?.length || 0})</span>
+                      </div>
+                      {(data.visitTimeline || [])
+                        .filter((entry) => matchesHistoryFilter(needle, entry.visit?.visitNumber, entry.consultation, entry.diagnoses))
+                        .map((entry) => (
+                          <GlassCard key={entry.visit?._id} style={{ padding: '0.8rem 0.95rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                <code>{entry.visit?.visitNumber}</code>
+                                <strong>{new Date(entry.visit?.createdAt).toLocaleString()}</strong>
+                                <span className="glass-sidebar__badge">{entry.consultation?.clinicalStatus || entry.visit?.status}</span>
+                              </div>
+                              <GlassButton
+                                size="sm"
+                                variant="secondary"
+                                leftIcon={<Eye size={13} />}
+                                onClick={() => openNestedDetail('CONSULTATION', entry, `OPD Consultation — ${entry.visit?.visitNumber}`)}
+                              >
+                                View Full Details
+                              </GlassButton>
+                            </div>
+                            {entry.consultation?.chiefComplaint && (
+                              <div style={{ fontSize: '0.81rem' }}><strong>Chief Complaint:</strong> {entry.consultation.chiefComplaint}</div>
+                            )}
+                            {entry.diagnoses?.length > 0 && (
+                              <div style={{ fontSize: '0.8rem', color: '#fda4af' }}>
+                                <strong>Diagnoses:</strong> {entry.diagnoses.map((d) => `${d.description || d.diagnosisName}${d.icd10Code ? ` (${d.icd10Code})` : ''}`).join(' · ')}
+                              </div>
+                            )}
+                            {entry.consultation?.treatmentPlan && (
+                              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}><strong>Plan:</strong> {entry.consultation.treatmentPlan}</div>
+                            )}
+                          </GlassCard>
+                        ))}
+                    </div>
                   )}
 
                   {activeTab === 'DIAGNOSTICS' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                       <div className="phm-section-header phm-section-header--emerald">
-                        <span>Laboratory &amp; Radiology Investigations ({data.labRequests?.length || 0})</span>
+                        <span>Laboratory, CT, MRI &amp; Radiology Reports ({data.labRequests?.length || 0})</span>
                       </div>
                       {(data.labRequests || [])
                         .filter((lr) => matchesHistoryFilter(needle, lr.requestNumber, lr.workflowStatus, lr.items))
@@ -1010,30 +1224,20 @@ export default function PatientHistoryModal({
                             <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                                 <code>{lr.requestNumber}</code>
+                                {lr.hasCt && <span className="glass-sidebar__badge" style={{ color: '#a5b4fc' }}>CT</span>}
+                                {lr.hasMri && <span className="glass-sidebar__badge" style={{ color: '#d8b4fe' }}>MRI</span>}
                                 <span className="glass-sidebar__badge">{lr.workflowStatus}</span>
-                                {lr.paymentStatus && (
-                                  <span
-                                    className="glass-sidebar__badge"
-                                    style={{
-                                      color: ['PAID', 'WAIVED'].includes(lr.paymentStatus)
-                                        ? 'var(--status-success)'
-                                        : 'var(--status-warning)',
-                                    }}
-                                  >
-                                    Pay: {lr.paymentStatus}
-                                  </span>
-                                )}
                               </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                                   {new Date(lr.createdAt).toLocaleString()} · Dr. {lr.orderedByDoctorId?.displayName || 'OPD'}
                                 </span>
                                 <GlassButton
                                   type="button"
                                   size="sm"
-                                  variant="secondary"
+                                  variant="primary"
                                   leftIcon={<Eye size={13} />}
-                                  onClick={() => setPreviewLabRequestId(lr._id)}
+                                  onClick={() => openNestedDetail('LAB', lr, `${lr.requestNumber} — Full Report`)}
                                 >
                                   View Full Report
                                 </GlassButton>
@@ -1044,11 +1248,6 @@ export default function PatientHistoryModal({
                                 <strong>{it.testNameSnapshotEn}</strong> ({it.itemStatus})
                                 {it.result?.interpretation && <div style={{ color: 'var(--text-secondary)' }}>Interpretation: {it.result.interpretation}</div>}
                                 {it.result?.radiologyFindings && <div style={{ color: 'var(--text-secondary)' }}>Findings: {it.result.radiologyFindings}</div>}
-                                {it.result?.parameters?.length > 0 && (
-                                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                    {it.result.parameters.map((pm) => `${pm.label}: ${pm.value} ${pm.unit || ''} (${pm.flag})`).join(' · ')}
-                                  </div>
-                                )}
                               </div>
                             ))}
                           </GlassCard>
@@ -1059,90 +1258,93 @@ export default function PatientHistoryModal({
                       </div>
                       {(data.ultrasoundReports || [])
                         .filter((us) => matchesHistoryFilter(needle, us.reportNumber, us.examinationType, us.findings, us.impression))
-                        .map((us) => {
-                          const usId = String(us._id);
-                          const usOpen = expandedUltrasoundIds.includes(usId);
-                          return (
-                            <GlassCard key={usId} style={{ padding: '0.8rem 0.95rem' }}>
-                              <button
-                                type="button"
-                                onClick={() => toggleUltrasoundExpand(usId)}
-                                style={{
-                                  width: '100%',
-                                  background: 'transparent',
-                                  border: 'none',
-                                  color: 'inherit',
-                                  padding: 0,
-                                  textAlign: 'left',
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'center',
-                                  flexWrap: 'wrap',
-                                  gap: '0.5rem',
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                                  {usOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                                  <code>{us.reportNumber}</code>
-                                  <strong>{us.reportTitle || us.examinationType}</strong>
-                                  <span className="glass-sidebar__badge">{us.reportStatus || us.status}</span>
-                                </div>
+                        .map((us) => (
+                          <GlassCard key={us._id} style={{ padding: '0.8rem 0.95rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                <code>{us.reportNumber}</code>
+                                <strong>{us.reportTitle || us.examinationType}</strong>
+                                <span className="glass-sidebar__badge">{us.reportStatus || us.status}</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                                   {new Date(us.examinationDate || us.createdAt).toLocaleString()}
                                 </span>
-                              </button>
-                              {us.impression && (
-                                <div style={{ fontSize: '0.8rem', color: 'var(--accent-primary)', marginTop: '0.28rem' }}>
-                                  <strong>Impression:</strong> {us.impression}
-                                </div>
-                              )}
-                              {usOpen && (
-                                <div style={{ marginTop: '0.45rem', fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '0.25rem', color: 'var(--text-secondary)', borderTop: '1px solid var(--glass-border)', paddingTop: '0.45rem' }}>
-                                  {us.clinicalIndication && <div><strong>Clinical Indication:</strong> {us.clinicalIndication}</div>}
-                                  {us.technique && <div><strong>Technique:</strong> {us.technique}</div>}
-                                  {us.findings && <div style={{ whiteSpace: 'pre-wrap' }}><strong>Findings:</strong> {us.findings}</div>}
-                                  {us.recommendations && <div><strong>Recommendations:</strong> {us.recommendations}</div>}
-                                  {us.finalizedAt && (
-                                    <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                                      Finalized: {new Date(us.finalizedAt).toLocaleString()}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </GlassCard>
-                          );
-                        })}
+                                <GlassButton
+                                  type="button"
+                                  size="sm"
+                                  variant="primary"
+                                  leftIcon={<Eye size={13} />}
+                                  onClick={() => openNestedDetail('ULTRASOUND', us, `${us.reportNumber || ''} — ${us.reportTitle || us.examinationType}`)}
+                                >
+                                  View Full Report
+                                </GlassButton>
+                              </div>
+                            </div>
+                            {us.impression && (
+                              <div style={{ fontSize: '0.8rem', color: 'var(--accent-primary)', marginTop: '0.28rem' }}>
+                                <strong>Impression:</strong> {us.impression}
+                              </div>
+                            )}
+                          </GlassCard>
+                        ))}
                     </div>
                   )}
 
                   {activeTab === 'PHARMACY' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                       <div className="phm-section-header phm-section-header--amber">
-                        <span>Prescriptions &amp; Dispensing ({data.prescriptions?.length || 0})</span>
+                        <span>Prescriptions &amp; Medication History ({data.prescriptions?.length || 0})</span>
                       </div>
                       {(data.prescriptions || [])
                         .filter((rx) => matchesHistoryFilter(needle, rx.prescriptionNumber, rx.prescriptionMethod, rx.dispenseStatus, rx.items))
                         .map((rx) => (
                           <GlassCard key={rx._id} style={{ padding: '0.8rem 0.95rem' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                              <div>
-                                <code>{rx.prescriptionNumber}</code> · <span className="glass-sidebar__badge">{rx.prescriptionMethod}</span>{' '}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                <code>{rx.prescriptionNumber}</code>
+                                <span className="glass-sidebar__badge">{rx.prescriptionMethod}</span>
                                 <span className="glass-sidebar__badge">{rx.dispenseStatus}</span>
                               </div>
-                              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                {new Date(rx.issuedAt || rx.createdAt).toLocaleString()}
-                              </span>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                  Dr. {rx.doctorId?.displayName || rx.prescribingDoctorName || 'OPD'} · {new Date(rx.issuedAt || rx.createdAt).toLocaleString()}
+                                </span>
+                                <GlassButton
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  leftIcon={<Eye size={13} />}
+                                  onClick={() => openNestedDetail('PRESCRIPTION', rx, `Prescription ${rx.prescriptionNumber}`)}
+                                >
+                                  View Full Prescription
+                                </GlassButton>
+                              </div>
                             </div>
                             <ul style={{ margin: '0.35rem 0 0 1.1rem', padding: 0, fontSize: '0.81rem' }}>
                               {(rx.items || []).map((it) => (
                                 <li key={it._id}>
-                                  <strong>{it.medicineName} {it.strength}</strong> — {it.dosage} · {it.route} · {it.frequency} · {it.durationDays}d · Qty {it.quantity} (Dispensed {it.dispensedQuantity || 0})
+                                  <strong>{it.medicineName} {it.strength}</strong> — {it.dosage} · {it.frequency} · {it.route} · {it.durationDays}d · Qty {it.quantity}
+                                  {it.instructions ? ` (${it.instructions})` : ''}
                                 </li>
                               ))}
                             </ul>
                           </GlassCard>
                         ))}
+                    </div>
+                  )}
+
+                  {activeTab === 'ADMISSIONS' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                      <div className="phm-section-header phm-section-header--cyan">
+                        <span>Clinic Admission &amp; Bed Assignment History ({data.admissions?.length || 0})</span>
+                      </div>
+                      <AdmissionsHistorySection
+                        admissions={data.admissions || []}
+                        currency={data.clinicInfo?.currency || 'ETB'}
+                        filterNeedle={needle}
+                        onSelectAdmission={(adm) => openNestedDetail('ADMISSION', adm, `Admission ${adm.admissionNumber}`)}
+                      />
                     </div>
                   )}
 
@@ -1367,7 +1569,7 @@ export default function PatientHistoryModal({
                   {activeTab === 'DIAGNOSTICS' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
                       <div className="phm-section-header phm-section-header--emerald">
-                        <span>Lab, Radiology &amp; Ultrasound Records</span>
+                        <span>Lab, Radiology, CT, MRI &amp; Ultrasound Records</span>
                       </div>
                       {(data.labRequests || [])
                         .filter((lr) => matchesHistoryFilter(needle, lr.requestNumber, lr.items))
@@ -1380,9 +1582,9 @@ export default function PatientHistoryModal({
                               <GlassButton
                                 type="button"
                                 size="sm"
-                                variant="secondary"
+                                variant="primary"
                                 leftIcon={<Eye size={13} />}
-                                onClick={() => setPreviewLabRequestId(lr._id)}
+                                onClick={() => openNestedDetail('LAB', lr, `${lr.requestNumber} — Full Report`)}
                               >
                                 View Full Report
                               </GlassButton>
@@ -1397,10 +1599,35 @@ export default function PatientHistoryModal({
                       {(data.ultrasoundReports || [])
                         .filter((us) => matchesHistoryFilter(needle, us.reportNumber, us.examinationType, us.impression))
                         .map((us) => (
-                          <GlassCard key={us._id} style={{ padding: '0.8rem 0.95rem' }}>
-                            <code>{us.reportNumber}</code> · <strong>{us.reportTitle || us.examinationType}</strong> — {us.impression || us.reportStatus}
+                          <GlassCard key={us._id} style={{ padding: '0.8rem 0.95rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                            <div>
+                              <code>{us.reportNumber}</code> · <strong>{us.reportTitle || us.examinationType}</strong> — {us.impression || us.reportStatus}
+                            </div>
+                            <GlassButton
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              leftIcon={<Eye size={13} />}
+                              onClick={() => openNestedDetail('ULTRASOUND', us, `${us.reportNumber || ''} — ${us.reportTitle || us.examinationType}`)}
+                            >
+                              View Full Report
+                            </GlassButton>
                           </GlassCard>
                         ))}
+                    </div>
+                  )}
+
+                  {activeTab === 'ADMISSIONS' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                      <div className="phm-section-header phm-section-header--cyan">
+                        <span>Clinic Admission &amp; Bed Assignment History ({data.admissions?.length || 0})</span>
+                      </div>
+                      <AdmissionsHistorySection
+                        admissions={data.admissions || []}
+                        currency={data.clinicInfo?.currency || 'ETB'}
+                        filterNeedle={needle}
+                        onSelectAdmission={(adm) => openNestedDetail('ADMISSION', adm, `Admission ${adm.admissionNumber}`)}
+                      />
                     </div>
                   )}
 
@@ -1452,6 +1679,8 @@ export default function PatientHistoryModal({
                     </div>
                   )}
                 </>
+              )}
+              </>
               )}
             </>
           )}

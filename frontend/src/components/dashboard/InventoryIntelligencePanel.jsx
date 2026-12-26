@@ -11,6 +11,7 @@ export default function InventoryIntelligencePanel({
   onAddStock = null,
   onViewExpiring = null,
   onMetricSelect = null,
+  onSelectBatch = null,
 }) {
   const lowStockList = inventory.lowStockList || [];
   const nearExpiryList = showExpiry ? (inventory.nearExpiryList || []) : [];
@@ -146,7 +147,28 @@ export default function InventoryIntelligencePanel({
               <div
                 key={b._id}
                 className="glass-surface"
-                style={{ padding: '0.55rem 0.75rem', borderRadius: 'var(--radius-md)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}
+                role={onSelectBatch ? 'button' : undefined}
+                tabIndex={onSelectBatch ? 0 : undefined}
+                onClick={onSelectBatch ? () => onSelectBatch(b) : undefined}
+                onKeyDown={
+                  onSelectBatch
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectBatch(b);
+                        }
+                      }
+                    : undefined
+                }
+                style={{
+                  padding: '0.55rem 0.75rem',
+                  borderRadius: 'var(--radius-md)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  cursor: onSelectBatch ? 'pointer' : 'default',
+                }}
               >
                 <div>
                   <div style={{ fontWeight: 700, fontSize: '0.83rem' }}>{b.medicineName}</div>

@@ -19,6 +19,7 @@ import {
   createPurchaseSchema,
   directBatchSchema,
   verifyBatchSchema,
+  updateBatchSchema,
   updateExpirySettingSchema,
   batchAdjustmentSchema,
   createManualPrescriptionSchema,
@@ -46,8 +47,10 @@ import {
   postPurchase,
   getPurchases,
   getBatches,
+  getBatchById,
   postDirectBatch,
   patchVerifyBatch,
+  patchBatch,
   postInitializeDefaultBatches,
   patchExpiryWindow,
   postBatchAdjustment,
@@ -165,6 +168,12 @@ router.get(
   authorizeRoles(ROLES.SYSTEM_ADMIN, ROLES.RECEPTIONIST, ROLES.OPD_DOCTOR),
   getBatches
 );
+router.get(
+  '/batches/:id',
+  authorizeRoles(ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  getBatchById
+);
 router.post(
   '/batches',
   authorizeRoles(ROLES.SYSTEM_ADMIN),
@@ -182,6 +191,13 @@ router.patch(
   validate(idParamSchema, 'params'),
   validate(verifyBatchSchema),
   patchVerifyBatch
+);
+router.patch(
+  '/batches/:id',
+  authorizeRoles(ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  validate(updateBatchSchema),
+  patchBatch
 );
 router.patch(
   '/settings/expiry-window',

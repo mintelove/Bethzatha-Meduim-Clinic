@@ -31,6 +31,7 @@ export const financialReportQuerySchema = dateWindowQuerySchema.extend({
   paymentMethod: z.string().trim().max(40).optional(),
   status: z.enum(['ALL', 'COMPLETED', 'REVERSED']).optional().default('ALL'),
   format: z.enum(['json', 'pdf', 'xlsx']).default('json'),
+  orientation: z.enum(['portrait', 'landscape']).optional(),
 });
 
 export const operationalReportQuerySchema = dateWindowQuerySchema.extend({
@@ -47,6 +48,7 @@ export const operationalReportQuerySchema = dateWindowQuerySchema.extend({
     ])
     .default('PATIENT_REGISTRATION'),
   format: z.enum(['json', 'pdf', 'xlsx']).default('json'),
+  orientation: z.enum(['portrait', 'landscape']).optional(),
 });
 
 export const updateSettingsSchema = z.object({
@@ -88,6 +90,8 @@ export const updateSettingsSchema = z.object({
   registrationFee: z.coerce.number().min(0).max(1000000).optional(),
   receptionMaxReportDays: z.coerce.number().int().min(1).max(3650).optional(),
   consultationFee: z.coerce.number().min(0).optional(),
+  bedAdmissionDailyFee: z.coerce.number().min(0).max(1000000).optional(),
+  bedAdmissionLateGraceMinutes: z.coerce.number().int().min(0).max(720).optional(),
   allowPartialPayments: z.boolean().optional(),
   allowPartialDispensing: z.boolean().optional(),
   maxDiscountPercent: z.coerce.number().min(0).max(100).optional(),
@@ -237,4 +241,25 @@ export const expiryAlertsQuerySchema = z.object({
     .union([z.boolean(), z.enum(['true', 'false'])])
     .optional()
     .transform((v) => v === true || v === 'true'),
+});
+
+export const drugStockProfitQuerySchema = dateWindowQuerySchema.extend({
+  drugName: z.string().trim().max(120).optional().default(''),
+  q: z.string().trim().max(120).optional().default(''),
+  category: z.string().trim().max(120).optional().default('ALL'),
+  branch: z.string().trim().max(120).optional().default('ALL'),
+  status: z
+    .enum(['ALL', 'COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELLED', 'VOIDED', 'MISSING_COST'])
+    .optional()
+    .default('ALL'),
+  profitState: z
+    .enum(['ALL', 'PROFIT', 'ZERO_PROFIT', 'LOSS', 'MISSING_COST', 'EXCLUDED'])
+    .optional()
+    .default('ALL'),
+  format: z.enum(['json', 'pdf', 'xlsx']).optional().default('json'),
+  orientation: z.enum(['portrait', 'landscape']).optional(),
+});
+
+export const migrateDrugCostsSchema = z.object({
+  dryRun: z.boolean().optional().default(true),
 });

@@ -28,6 +28,13 @@ export const computeVisitQueueStatus = (
   if (!visit) return QUEUE_STATUSES.EXPIRED;
   if (visit.status === VISIT_STATUSES.EXPIRED) return QUEUE_STATUSES.EXPIRED;
   if (
+    [VISIT_STATUSES.ADMITTED, VISIT_STATUSES.ADMISSION_PAYMENT_PENDING].includes(
+      visit.status
+    )
+  ) {
+    return QUEUE_STATUSES.ACTIVE;
+  }
+  if (
     [
       VISIT_STATUSES.COMPLETED,
       VISIT_STATUSES.CANCELLED,

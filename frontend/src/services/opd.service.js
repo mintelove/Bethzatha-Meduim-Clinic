@@ -116,6 +116,23 @@ export const opdService = {
     return res.data.data.draft;
   },
 
+  async getWorkspaceDraft(visitId) {
+    const res = await api.get(`/opd/visits/${encodeURIComponent(visitId)}/draft`);
+    return res.data.data.draft;
+  },
+
+  async saveWorkspaceDraft(visitId, payload) {
+    const res = await api.put(`/opd/visits/${encodeURIComponent(visitId)}/draft`, payload);
+    return res.data.data;
+  },
+
+  async clearWorkspaceDraftSection(visitId, section) {
+    const res = await api.delete(
+      `/opd/visits/${encodeURIComponent(visitId)}/draft/${encodeURIComponent(section)}`
+    );
+    return res.data.data.draft;
+  },
+
   async listPrescriptions(params = {}) {
     const res = await api.get('/opd/prescriptions', { params });
     return res.data.data.prescriptions;
@@ -147,6 +164,7 @@ export const opdService = {
     const res = await api.get('/opd/ultrasound/types');
     return {
       types: res.data.data?.types || [],
+      standardTemplates: res.data.data?.standardTemplates || [],
       clinicInfo: res.data.data?.clinicInfo || null,
     };
   },

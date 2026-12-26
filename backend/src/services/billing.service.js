@@ -19,6 +19,7 @@ import Receipt from '../models/Receipt.js';
 import LaboratoryRequest from '../models/LaboratoryRequest.js';
 import LaboratoryRequestItem from '../models/LaboratoryRequestItem.js';
 import UltrasoundRequest from '../models/UltrasoundRequest.js';
+import Admission from '../models/Admission.js';
 import Prescription from '../models/Prescription.js';
 import PrescriptionItem from '../models/PrescriptionItem.js';
 import User from '../models/User.js';
@@ -26,7 +27,7 @@ import Notification from '../models/Notification.js';
 import PatientTransferEvent from '../models/PatientTransferEvent.js';
 import { getOrCreateGlobalSettings } from '../models/Setting.js';
 import { getNextSequence } from '../models/Counter.js';
-import { VISIT_STATUSES, ROLES } from '../config/constants.js';
+import { VISIT_STATUSES, ROLES, ADMISSION_STATUSES, ADMISSION_PAYMENT_STATUSES } from '../config/constants.js';
 import { ApiError } from '../utils/ApiError.js';
 import {
   resolveDateIntervals,
@@ -607,17 +608,34 @@ export const listInvoices = async ({
   const usInvoiceIds = invoices
     .filter((inv) => inv.invoiceCategory === 'ULTRASOUND')
     .map((inv) => inv._id);
+  const admInvoiceIds = invoices
+    .filter((inv) => inv.invoiceCategory === 'BED_ADMISSION')
+    .map((inv) => inv._id);
   let enrichedInvoices = invoices;
-  if (usInvoiceIds.length > 0) {
-    const usReqs = await UltrasoundRequest.find({ invoiceId: { $in: usInvoiceIds } })
-      .populate('requestedBy', 'username displayName')
-      .lean();
-    const byInvoiceId = new Map(usReqs.map((r) => [String(r.invoiceId), r]));
-    enrichedInvoices = invoices.map((inv) =>
-      inv.invoiceCategory === 'ULTRASOUND'
-        ? { ...inv, ultrasoundRequest: byInvoiceId.get(String(inv._id)) || null }
-        : inv
-    );
+  if (usInvoiceIds.length > 0 || admInvoiceIds.length > 0) {
+    const [usReqs, admDocs] = await Promise.all([
+      usInvoiceIds.length > 0
+        ? UltrasoundRequest.find({ invoiceId: { $in: usInvoiceIds } })
+            .populate('requestedBy', 'username displayName')
+            .lean()
+        : Promise.resolve([]),
+      admInvoiceIds.length > 0
+        ? Admission.find({ invoiceId: { $in: admInvoiceIds } })
+            .populate('admittingDoctorId', 'username displayName')
+            .lean()
+        : Promise.resolve([]),
+    ]);
+    const usByInvoiceId = new Map(usReqs.map((r) => [String(r.invoiceId), r]));
+    const admByInvoiceId = new Map(admDocs.map((a) => [String(a.invoiceId), a]));
+    enrichedInvoices = invoices.map((inv) => {
+      if (inv.invoiceCategory === 'ULTRASOUND') {
+        return { ...inv, ultrasoundRequest: usByInvoiceId.get(String(inv._id)) || null };
+      }
+      if (inv.invoiceCategory === 'BED_ADMISSION') {
+        return { ...inv, admission: admByInvoiceId.get(String(inv._id)) || null };
+      }
+      return inv;
+    });
   }
 
   return {
@@ -642,7 +660,7 @@ export const getInvoiceDetails = async (invoiceId) => {
     throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
   }
 
-  const [items, payments, refunds, rawTransfer] = await Promise.all([
+  const [items, payments, refunds, rawTransfer, admissionDoc] = await Promise.all([
     InvoiceItem.find({ invoiceId }).lean(),
     Payment.find({ invoiceId })
       .sort({ collectedAt: -1 })
@@ -654,6 +672,11 @@ export const getInvoiceDetails = async (invoiceId) => {
       .populate('approvedBy', 'username displayName')
       .lean(),
     findAuthoritativePaymentTransferForInvoice(invoice),
+    invoice.invoiceCategory === 'BED_ADMISSION'
+      ? Admission.findOne({ invoiceId })
+          .populate('admittingDoctorId', 'username displayName')
+          .lean()
+      : Promise.resolve(null),
   ]);
 
   const paymentTransfer = rawTransfer
@@ -668,7 +691,7 @@ export const getInvoiceDetails = async (invoiceId) => {
   const isAmountLocked = Boolean(
     ['UNPAID', 'PARTIALLY_PAID'].includes(invoice.status) &&
       (paymentTransfer?.isPaymentLocked ||
-        ['ULTRASOUND', 'LABORATORY', 'PHARMACY', 'REGISTRATION_CONSULTATION'].includes(
+        ['ULTRASOUND', 'LABORATORY', 'PHARMACY', 'REGISTRATION_CONSULTATION', 'BED_ADMISSION'].includes(
           invoice.invoiceCategory
         ))
   );
@@ -678,6 +701,7 @@ export const getInvoiceDetails = async (invoiceId) => {
     items,
     payments,
     refunds,
+    admission: admissionDoc || null,
     paymentTransfer,
     isAmountLocked,
     authoritativeAmount,
@@ -882,10 +906,94 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
       invoice.paidAmount = newPaidAmount;
       invoice.balanceAmount = newBalance;
       invoice.status = newStatus;
+      if (invoice.invoiceCategory === 'BED_ADMISSION') {
+        const admDoc = await Admission.findOne({ invoiceId: invoice._id }).session(session);
+        if (admDoc) {
+          admDoc.amountPaid = roundMoney(invoice.paidAmount);
+          admDoc.remainingBalance = roundMoney(invoice.balanceAmount);
+          if (newStatus === 'PAID') {
+            admDoc.paymentStatus = ADMISSION_PAYMENT_STATUSES.PAID;
+            if (
+              [ADMISSION_STATUSES.ADMITTED, ADMISSION_STATUSES.PAYMENT_PENDING].includes(
+                admDoc.admissionStatus
+              )
+            ) {
+              admDoc.admissionStatus = ADMISSION_STATUSES.PAID;
+            }
+          } else if (invoice.paidAmount > 0) {
+            admDoc.paymentStatus = ADMISSION_PAYMENT_STATUSES.PARTIALLY_PAID;
+          }
+          admDoc.statusHistory.push({
+            status: admDoc.admissionStatus,
+            paymentStatus: admDoc.paymentStatus,
+            changedBy: actor._id,
+            changedAt: now,
+            note: `Bed admission payment collected at Reception (${paymentNumber} — ${paymentAmount.toFixed(2)} ${admDoc.currencySnapshot}, Balance: ${admDoc.remainingBalance.toFixed(2)})`,
+          });
+          await admDoc.save({ session });
+
+          if (newStatus === 'PAID' && invoice.visitId) {
+            const visitDoc = await PatientVisit.findById(invoice.visitId).session(session);
+            if (visitDoc && visitDoc.status === VISIT_STATUSES.ADMISSION_PAYMENT_PENDING) {
+              visitDoc.status = VISIT_STATUSES.ADMITTED;
+              visitDoc.statusHistory.push({
+                status: VISIT_STATUSES.ADMITTED,
+                changedBy: actor._id,
+                changedAt: now,
+                note: `Bed admission payment settled (${paymentNumber}) — ready for discharge confirmation`,
+              });
+              await visitDoc.save({ session });
+            }
+          }
+        }
+      }
+
       if (newStatus === 'PAID') {
         invoice.paidAt = now;
       }
       await invoice.save({ session });
+
+      if (invoice.invoiceCategory === 'BED_ADMISSION') {
+        const admDoc = await Admission.findOne({ invoiceId: invoice._id }).session(session);
+        if (admDoc) {
+          admDoc.amountPaid = roundMoney(invoice.paidAmount);
+          admDoc.remainingBalance = roundMoney(invoice.balanceAmount);
+          if (newStatus === 'PAID') {
+            admDoc.paymentStatus = ADMISSION_PAYMENT_STATUSES.PAID;
+            if (
+              [ADMISSION_STATUSES.ADMITTED, ADMISSION_STATUSES.PAYMENT_PENDING].includes(
+                admDoc.admissionStatus
+              )
+            ) {
+              admDoc.admissionStatus = ADMISSION_STATUSES.PAID;
+            }
+          } else if (invoice.paidAmount > 0) {
+            admDoc.paymentStatus = ADMISSION_PAYMENT_STATUSES.PARTIALLY_PAID;
+          }
+          admDoc.statusHistory.push({
+            status: admDoc.admissionStatus,
+            paymentStatus: admDoc.paymentStatus,
+            changedBy: actor._id,
+            changedAt: now,
+            note: `Bed admission payment collected at Reception (${paymentNumber} — ${paymentAmount.toFixed(2)} ${admDoc.currencySnapshot}, Balance: ${admDoc.remainingBalance.toFixed(2)})`,
+          });
+          await admDoc.save({ session });
+
+          if (newStatus === 'PAID' && invoice.visitId) {
+            const visitDoc = await PatientVisit.findById(invoice.visitId).session(session);
+            if (visitDoc && visitDoc.status === VISIT_STATUSES.ADMISSION_PAYMENT_PENDING) {
+              visitDoc.status = VISIT_STATUSES.ADMITTED;
+              visitDoc.statusHistory.push({
+                status: VISIT_STATUSES.ADMITTED,
+                changedBy: actor._id,
+                changedAt: now,
+                note: `Bed admission payment settled (${paymentNumber}) — ready for discharge confirmation`,
+              });
+              await visitDoc.save({ session });
+            }
+          }
+        }
+      }
 
       if (newStatus === 'PAID') {
         if (invoice.invoiceCategory === 'LABORATORY') {
@@ -1029,6 +1137,46 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
         .lean();
       if (paidUs?._id) {
         matchTransferOr.push({ entityType: 'UltrasoundRequest', entityId: String(paidUs._id) });
+      }
+    } else if (result.invoice.invoiceCategory === 'BED_ADMISSION') {
+      const paidAdm = await Admission.findOne({ invoiceId: result.invoice._id })
+        .select('_id admissionNumber admittingDoctorId roomNumberSnapshot bedNumberSnapshot visitId patientId')
+        .lean();
+      if (paidAdm?._id) {
+        matchTransferOr.push({ entityType: 'Admission', entityId: String(paidAdm._id) });
+        const ioNow = getIO();
+        if (ioNow) {
+          ioNow.emit('admission:paid', {
+            admissionId: String(paidAdm._id),
+            admissionNumber: paidAdm.admissionNumber,
+            visitId: String(paidAdm.visitId),
+            invoiceId: String(result.invoice._id),
+            paymentStatus: 'PAID',
+          });
+          ioNow.emit('admission:updated', {
+            admissionId: String(paidAdm._id),
+            visitId: String(paidAdm.visitId),
+            admissionStatus: ADMISSION_STATUSES.PAID,
+            paymentStatus: ADMISSION_PAYMENT_STATUSES.PAID,
+          });
+        }
+        await dispatchNotification({
+          recipientUserId: paidAdm.admittingDoctorId || null,
+          recipientRole: ROLES.OPD_DOCTOR,
+          type: 'PAYMENT',
+          severity: 'INFO',
+          titleEn: `Bed Admission Paid: ${paidAdm.admissionNumber}`,
+          titleAm: `የአልጋ ቆይታ ክፍያ ተፈጽሟል: ${paidAdm.admissionNumber}`,
+          messageEn: `Room ${paidAdm.roomNumberSnapshot}, Bed ${paidAdm.bedNumberSnapshot} payment confirmed (${result.receipt?.receiptNumber || result.payment?.paymentNumber}). Ready for discharge confirmation.`,
+          messageAm: `የአልጋ ቆይታ ክፍያ ተጠናቋል። ታካሚውን ማሰናበት ይችላሉ።`,
+          entityType: 'Admission',
+          entityId: paidAdm._id,
+          relatedPatientId: paidAdm.patientId,
+          relatedVisitId: paidAdm.visitId,
+          targetRoute: `/opd/consultation/${paidAdm.visitId}?tab=admission`,
+          sourceDepartment: 'RECEPTION',
+          dedupeKey: `adm-paid-notif:${paidAdm._id}:${result.payment._id}`,
+        });
       }
     }
     await PatientTransferEvent.updateMany(

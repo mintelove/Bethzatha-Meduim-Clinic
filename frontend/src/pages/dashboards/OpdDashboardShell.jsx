@@ -14,6 +14,7 @@ import {
   Search,
   ShieldCheck,
   PackageSearch,
+  BedDouble,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
@@ -28,6 +29,7 @@ const OpdLabReportsPage = lazy(() => import('../opd/OpdLabReportsPage'));
 const OpdPrescriptionsPage = lazy(() => import('../opd/OpdPrescriptionsPage'));
 const StockViewPage = lazy(() => import('../reception/StockViewPage'));
 const AppointmentsPage = lazy(() => import('../reception/AppointmentsPage'));
+const AdmissionsDashboardPage = lazy(() => import('../common/AdmissionsDashboardPage'));
 const AdvancedSearchPage = lazy(() => import('../common/AdvancedSearchPage'));
 const RolePatientDetailPage = lazy(() => import('../common/RolePatientDetailPage'));
 
@@ -61,6 +63,7 @@ export default function OpdDashboardShell() {
       icon: Stethoscope,
     },
     { group: 'Clinical Care', to: '/opd/ultrasound', label: t('nav.ultrasound', { defaultValue: 'Ultrasound Examination' }), icon: ScanLine },
+    { group: 'Clinical Care', to: '/opd/admissions', label: 'Clinic Admissions & Beds', icon: BedDouble },
     {
       group: 'Diagnostics & Rx',
       to: currentVisitId ? `/opd/consultation/${currentVisitId}?tab=investigations` : '/opd/investigations',
@@ -105,6 +108,7 @@ export default function OpdDashboardShell() {
         <Route path="prescriptions" element={<OpdPrescriptionsPage />} />
         <Route path="stock" element={<StockViewPage />} />
         <Route path="appointments" element={<AppointmentsPage />} />
+        <Route path="admissions" element={<AdmissionsDashboardPage />} />
         <Route path="search" element={<AdvancedSearchPage />} />
         <Route path="search/:patientId" element={<RolePatientDetailPage />} />
       </Routes>

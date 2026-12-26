@@ -28,6 +28,8 @@ import {
   GlassNotification,
 } from '../../components/glass';
 import { labService } from '../../services/lab.service';
+import { normalizeOpdDoctors } from '../../hooks/useOpdDoctors';
+import RecipientSelect from '../../components/common/RecipientSelect';
 import { transferService } from '../../services/transfer.service';
 import TransferReasonHighlight from '../../components/common/TransferReasonHighlight';
 import { useAuth } from '../../context/AuthContext';
@@ -74,6 +76,12 @@ export default function LabWorkspacePage() {
   // Final report recipient selector
   const [recipientMode, setRecipientMode] = useState('ALL');
   const [selectedDoctorIds, setSelectedDoctorIds] = useState([]);
+  const [recipientPick, setRecipientPick] = useState({
+    value: '',
+    mode: '',
+    userId: null,
+    label: '',
+  });
 
   // Authorized amendment modal & transparent pre-finalization review modal
   const [amendTargetItem, setAmendTargetItem] = useState(null);
@@ -150,7 +158,7 @@ export default function LabWorkspacePage() {
       ]);
       if (reqSeq !== loadSeqRef.current) return;
       setDetails(data);
-      setOpdDoctors(doctors || []);
+      setOpdDoctors(normalizeOpdDoctors(doctors || []));
 
       const firstLabItem = (data.items || []).find((i) => i.departmentTypeSnapshot !== 'RADIOLOGY');
       const firstSampleType =
@@ -586,6 +594,10 @@ export default function LabWorkspacePage() {
 
       const res = await labService.finalizeReport(requestId, {
         recipientMode,
+        recipientUserId:
+          ['RETURN_TO_SENDER', 'DEFAULT_ADMIN', 'SPECIFIC_USER'].includes(recipientMode)
+            ? recipientPick.userId || selectedDoctorIds[0] || null
+            : null,
         recipientDoctorIds: recipientMode === 'SELECTED' ? selectedDoctorIds : [],
       });
       setFeedback({
@@ -1016,7 +1028,7 @@ export default function LabWorkspacePage() {
                 );
               })}
           </div>
-          <form onSubmit={handleCollectSample} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '0.8rem', alignItems: 'end' }}>
+          <form onSubmit={handleCollectSample} className="bmc-form-grid bmc-form-grid--auto bmc-form-grid--end">
             <GlassSelect
               label={t('labModule.sampleType')}
               value={sampleType}
@@ -1509,23 +1521,71 @@ export default function LabWorkspacePage() {
           {!isFinalized && (
             <GlassPanel>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.85rem', alignItems: 'start' }}>
-                  <GlassSelect
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: '0.85rem', alignItems: 'start' }}>
+                  <RecipientSelect
                     label="Send Final Report To"
-                    value={recipientMode}
+                    workflow="LAB_TO_OPD"
+                    visitId={details?.visitId?._id || details?.visitId || ''}
+                    requestId={requestId}
+                    entityType="LaboratoryRequest"
+                    value={recipientPick.value}
+                    defaultToOriginalSender
+                    onChange={(pick) => {
+                      recipientTouchedRef.current = true;
+                      setRecipientPick(pick);
+                      if (pick?.mode === 'ALL_OPD') {
+                        setRecipientMode('ALL');
+                        setSelectedDoctorIds([]);
+                      } else if (pick?.mode) {
+                        setRecipientMode(pick.mode);
+                        setSelectedDoctorIds(pick.userId ? [pick.userId] : []);
+                      }
+                    }}
+                  />
+                  <GlassSelect
+                    label="Delivery Mode"
+                    value={
+                      recipientMode === 'SELECTED'
+                        ? 'SELECTED'
+                        : recipientMode === 'RETURN_TO_SENDER' ||
+                          recipientMode === 'DEFAULT_ADMIN' ||
+                          recipientMode === 'SPECIFIC_USER'
+                        ? recipientMode
+                        : 'ALL'
+                    }
                     onChange={(e) => {
                       recipientTouchedRef.current = true;
-                      setRecipientMode(e.target.value);
+                      const nextMode = e.target.value;
+                      setRecipientMode(nextMode);
+                      if (nextMode === 'ALL') {
+                        setSelectedDoctorIds([]);
+                        setRecipientPick({ value: 'ALL_OPD', mode: 'ALL_OPD', userId: null, label: `All Active OPD Doctors (${opdDoctors.length})` });
+                      }
                     }}
                     options={[
+                      {
+                        value: 'RETURN_TO_SENDER',
+                        label: `Return to Original Sender${
+                          details?.orderedByDoctorId?.displayName
+                            ? ` (${details.orderedByDoctorId.displayName})`
+                            : ''
+                        }`,
+                      },
                       {
                         value: 'ALL',
                         label: `All Active OPD Doctors (${opdDoctors.length})`,
                       },
                       {
                         value: 'SELECTED',
-                        label: 'Select Specific OPD Doctors',
+                        label: 'Select Specific OPD Doctors (Multi-Select)',
                       },
+                      {
+                        value: 'DEFAULT_ADMIN',
+                        label: 'Default Admin',
+                      },
+                      ...(recipientMode === 'SPECIFIC_USER'
+                        ? [{ value: 'SPECIFIC_USER', label: recipientPick.label || 'Selected OPD Account' }]
+                        : []),
                     ]}
                   />
 
@@ -1636,7 +1696,7 @@ export default function LabWorkspacePage() {
         title={`Amend Finalized Result — ${amendTargetItem?.testNameSnapshotEn || ''}`}
         closeLabel={t('common.close')}
       >
-        <form onSubmit={handleAmendSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleAmendSubmit} className="bmc-form">
           <GlassNotification
             type="warning"
             message="Edits the locked result above and preserves the original finalized values inside the amendment history log."
@@ -1841,8 +1901,19 @@ export default function LabWorkspacePage() {
             <div>
               <span style={{ color: 'var(--text-muted)' }}>Delivering To:</span>{' '}
               <strong>
-                {recipientMode === 'ALL'
+                {recipientMode === 'ALL' || recipientMode === 'ALL_OPD'
                   ? `All Active OPD Doctors (${opdDoctors.length})`
+                  : recipientMode === 'RETURN_TO_SENDER'
+                  ? `Return to Original Sender (${
+                      recipientPick.label ||
+                      details?.orderedByDoctorId?.displayName ||
+                      details?.orderedByDoctorId?.username ||
+                      'Requesting Doctor'
+                    })`
+                  : recipientMode === 'DEFAULT_ADMIN'
+                  ? `Default Admin (${recipientPick.label || 'System Admin'})`
+                  : recipientMode === 'SPECIFIC_USER'
+                  ? recipientPick.label || 'Selected OPD Account'
                   : opdDoctors
                       .filter((d) => selectedDoctorIds.includes(d._id))
                       .map((d) => d.displayName || d.username)

@@ -58,10 +58,22 @@ export const executeAdvancedSearch = async ({
         phoneClauses.push({ phoneNormalized: new RegExp(`0${escapeRegex(intlEt[1])}`, 'i') });
       }
     }
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    const multiTokenNameClause =
+      tokens.length > 1
+        ? [
+            {
+              $and: tokens.map((tok) => ({
+                fullName: new RegExp(escapeRegex(tok), 'i'),
+              })),
+            },
+          ]
+        : [];
     const orClauses = regex
       ? [
           { patientCode: regex },
           { fullName: regex },
+          ...multiTokenNameClause,
           { phone: regex },
           { address: regex },
           ...phoneClauses,

@@ -322,8 +322,8 @@ export const listAppointments = async ({
     Appointment.countDocuments(filter),
     Appointment.find(baseFilter).select('status appointmentDate').lean(),
     User.find({ role: { $in: [ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN] }, isActive: true })
-      .select('username displayName')
-      .sort({ displayName: 1 })
+      .select('_id username displayName role')
+      .sort({ role: 1, displayName: 1, username: 1 })
       .lean(),
   ]);
 

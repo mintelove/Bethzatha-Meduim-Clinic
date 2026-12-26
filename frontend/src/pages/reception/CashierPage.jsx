@@ -21,7 +21,10 @@ import { BetezataLogo } from '../../components/common/BetezataLogo';
 import TransferReasonHighlight from '../../components/common/TransferReasonHighlight';
 import { formatExactCurrency } from '../../utils/transferHighlight';
 import { receptionService } from '../../services/reception.service';
-import { labService } from '../../services/lab.service';
+import {
+  useOpdDoctors,
+  buildOpdDoctorSelectOptions,
+} from '../../hooks/useOpdDoctors';
 import { useSocket } from '../../context/SocketContext';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
 import PageHeader from '../../components/layout/PageHeader';
@@ -81,10 +84,14 @@ export default function CashierPage() {
   // Receipt & optional post-payment OPD dispatch
   const [receipt, setReceipt] = useState(null);
   const [pendingOpdDispatch, setPendingOpdDispatch] = useState(null);
-  const [opdDoctors, setOpdDoctors] = useState([]);
   const [opdDoctorSearch, setOpdDoctorSearch] = useState('');
   const [selectedDoctorId, setSelectedDoctorId] = useState('');
   const [sendingOpd, setSendingOpd] = useState(false);
+  const {
+    doctors: opdDoctors,
+    loading: opdDoctorsLoading,
+    error: opdDoctorsError,
+  } = useOpdDoctors();
 
   useEffect(() => {
     const nextTab = searchParams.get('tab');
@@ -96,15 +103,6 @@ export default function CashierPage() {
     if (nextCategory) setCategoryFilter(nextCategory);
     if (nextQ !== null) setQ(nextQ);
   }, [searchParams]);
-
-  useEffect(() => {
-    if (typeof labService?.getOpdDoctors === 'function') {
-      labService
-        .getOpdDoctors()
-        .then((docs) => setOpdDoctors(Array.isArray(docs) ? docs : []))
-        .catch(() => {});
-    }
-  }, []);
 
   const loadData = useCallback(async () => {
     const seq = ++loadSeqRef.current;
@@ -483,7 +481,7 @@ export default function CashierPage() {
                 Awaiting Payment
               </span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.65rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '0.65rem' }}>
               {invoices
                 .filter(
                   (inv) =>
@@ -542,8 +540,99 @@ export default function CashierPage() {
           </GlassPanel>
         )}
 
+      {tab === 'invoices' &&
+        invoices.some(
+          (inv) =>
+            inv.invoiceCategory === 'BED_ADMISSION' &&
+            ['UNPAID', 'PARTIALLY_PAID'].includes(inv.status)
+        ) && (
+          <GlassPanel>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
+              <div>
+                <h3 style={{ fontSize: '0.98rem', fontWeight: 800 }}>
+                  Pending Clinic Bed Admission Payments (Before Discharge)
+                </h3>
+                <p style={{ fontSize: '0.79rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                  Separate inpatient bed admission charges. Collect the remaining balance to issue an official receipt and unlock patient discharge &amp; bed release.
+                </p>
+              </div>
+              <span className="glass-sidebar__badge" style={{ background: 'var(--wf-pending-bg)', color: 'var(--wf-pending)' }}>
+                {
+                  invoices.filter(
+                    (inv) =>
+                      inv.invoiceCategory === 'BED_ADMISSION' &&
+                      ['UNPAID', 'PARTIALLY_PAID'].includes(inv.status)
+                  ).length
+                }{' '}
+                Pending Bed Admission
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(290px, 100%), 1fr))', gap: '0.65rem' }}>
+              {invoices
+                .filter(
+                  (inv) =>
+                    inv.invoiceCategory === 'BED_ADMISSION' &&
+                    ['UNPAID', 'PARTIALLY_PAID'].includes(inv.status)
+                )
+                .map((inv) => {
+                  const adm = inv.admission;
+                  return (
+                    <div
+                      key={inv._id}
+                      className="glass-surface"
+                      style={{
+                        padding: '0.78rem',
+                        borderRadius: '12px',
+                        border: '1px solid var(--wf-pending-border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.4rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                        <div>
+                          <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
+                            {inv.patientId?.fullName || 'Patient'} <code>{inv.patientId?.patientCode || ''}</code>
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            {adm?.admissionNumber ? <code>{adm.admissionNumber}</code> : <code>{inv.invoiceNumber}</code>}
+                            {adm ? ` · Room ${adm.roomNumberSnapshot}, Bed ${adm.bedNumberSnapshot}` : ''}
+                            {adm?.admittingDoctorId ? ` · Dr. ${adm.admittingDoctorId.displayName || adm.admittingDoctorId.username}` : ''}
+                          </div>
+                          {adm && (
+                            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                              In: {new Date(adm.admittedAt).toLocaleString()} · {adm.billableDays} day(s) × {Number(adm.dailyRateSnapshot).toFixed(2)} {policy.currency}
+                              {Number(adm.amountPaid || 0) > 0
+                                ? ` · Paid: ${Number(adm.amountPaid).toFixed(2)} ${policy.currency}`
+                                : ''}
+                            </div>
+                          )}
+                        </div>
+                        <span className="glass-sidebar__badge" style={{ background: 'var(--wf-pending-bg)', color: 'var(--wf-pending)' }}>
+                          {adm?.paymentStatus || inv.status}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.2rem' }}>
+                        <strong className="transfer-payment-required tabular-nums" style={{ fontSize: '0.9rem' }}>
+                          BALANCE DUE: {formatExactCurrency(inv.balanceAmount ?? inv.totalAmount, policy.currency)}
+                        </strong>
+                        <GlassButton
+                          size="sm"
+                          leftIcon={<CreditCard size={14} />}
+                          onClick={() => openCollectModal(inv)}
+                        >
+                          Collect Bed Payment
+                        </GlassButton>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </GlassPanel>
+        )}
+
       <GlassPanel>
-        <div style={{ marginBottom: '0.85rem' }}>
+        <div style={{ marginBottom: '0.55rem' }}>
           <GlassDateFilterBar
             compact
             value={dateFilter}
@@ -557,8 +646,8 @@ export default function CashierPage() {
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-            gap: '0.85rem',
-            marginBottom: '1rem',
+            gap: '0.65rem',
+            marginBottom: '0.65rem',
           }}
         >
           <GlassInput
@@ -577,6 +666,7 @@ export default function CashierPage() {
                   { value: 'REGISTRATION_CONSULTATION', label: 'REGISTRATION_CONSULTATION' },
                   { value: 'LABORATORY', label: 'LABORATORY' },
                   { value: 'ULTRASOUND', label: 'ULTRASOUND (500 ETB)' },
+                  { value: 'BED_ADMISSION', label: 'BED_ADMISSION (Inpatient)' },
                   { value: 'PHARMACY', label: 'PHARMACY' },
                   { value: 'PHARMACY_WALK_IN', label: 'PHARMACY_WALK_IN' },
                 ]}
@@ -683,6 +773,30 @@ export default function CashierPage() {
               rowKey="_id"
             />
 
+            {selectedInvoiceDetails.admission && (
+              <div
+                className="glass-surface"
+                style={{
+                  padding: '0.72rem 0.85rem',
+                  borderRadius: 'var(--radius-md)',
+                  borderLeft: '3px solid var(--accent-teal)',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))',
+                  gap: '0.4rem',
+                  fontSize: '0.82rem',
+                }}
+              >
+                <div>Admission #: <strong><code>{selectedInvoiceDetails.admission.admissionNumber}</code></strong></div>
+                <div>Room / Bed: <strong>{selectedInvoiceDetails.admission.roomNumberSnapshot} / {selectedInvoiceDetails.admission.bedNumberSnapshot}</strong></div>
+                <div>Billable Days: <strong>{selectedInvoiceDetails.admission.billableDays} day(s)</strong></div>
+                <div>Daily Price: <strong>{Number(selectedInvoiceDetails.admission.dailyRateSnapshot).toFixed(2)} {policy.currency}</strong></div>
+                <div>Admitted: <strong>{new Date(selectedInvoiceDetails.admission.admittedAt).toLocaleString()}</strong></div>
+                <div>Expected Out: <strong>{new Date(selectedInvoiceDetails.admission.expectedDischargeAt).toLocaleString()}</strong></div>
+                <div>OPD Doctor: <strong>{selectedInvoiceDetails.admission.admittingDoctorId?.displayName || selectedInvoiceDetails.admission.admittingDoctorId?.username || '—'}</strong></div>
+                <div>Status: <strong>{selectedInvoiceDetails.admission.admissionStatus}</strong></div>
+              </div>
+            )}
+
             <div
               className="glass-surface"
               style={{
@@ -701,7 +815,7 @@ export default function CashierPage() {
             </div>
 
             {isUnpaid && (
-              <form onSubmit={handleConfirmPayment} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+              <form onSubmit={handleConfirmPayment} className="bmc-form">
                 <GlassSelect
                   label={t('cashier.paymentMethod')}
                   value={paymentMethod}
@@ -856,17 +970,13 @@ export default function CashierPage() {
                       label="Select OPD Doctor"
                       value={selectedDoctorId}
                       onChange={(e) => setSelectedDoctorId(e.target.value)}
-                      options={[
-                        { value: '', label: 'General OPD Queue' },
-                        ...(opdDoctorSearch.trim()
-                          ? opdDoctors.filter((d) =>
-                              `${d.displayName || ''} ${d.username || ''}`
-                                .toLowerCase()
-                                .includes(opdDoctorSearch.trim().toLowerCase())
-                            )
-                          : opdDoctors
-                        ).map((doc) => ({ value: doc._id, label: doc.displayName || doc.username })),
-                      ]}
+                      options={buildOpdDoctorSelectOptions(opdDoctors, {
+                        search: opdDoctorSearch,
+                        loading: opdDoctorsLoading,
+                        error: opdDoctorsError,
+                        includeGeneralQueue: true,
+                        generalQueueLabel: 'General OPD Queue',
+                      })}
                     />
                   </div>
                   <GlassButton
@@ -876,8 +986,16 @@ export default function CashierPage() {
                     onClick={async () => {
                       setSendingOpd(true);
                       try {
+                        const pickedDoc = selectedDoctorId
+                          ? opdDoctors.find((d) => String(d._id) === String(selectedDoctorId))
+                          : null;
                         await receptionService.sendVisitToOpd(pendingOpdDispatch.visitId, {
                           assignedDoctorId: selectedDoctorId || null,
+                          recipientMode: !selectedDoctorId
+                            ? 'ALL_OPD'
+                            : pickedDoc?.role === 'SYSTEM_ADMIN'
+                            ? 'DEFAULT_ADMIN'
+                            : 'SPECIFIC_USER',
                         });
                         setFeedback({
                           type: 'success',

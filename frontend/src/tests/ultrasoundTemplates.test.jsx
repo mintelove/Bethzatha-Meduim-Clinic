@@ -119,6 +119,13 @@ describe('Ultrasound Templates, Preview, Overwrite Protection, Back Confirmation
     );
 
     await waitFor(() => {
+      expect(screen.getByTestId('mode-btn-option-c')).toBeInTheDocument();
+    });
+
+    // Switch from default Option A to Option C Structured Mode to verify legacy structured workflow
+    fireEvent.click(screen.getByTestId('mode-btn-option-c'));
+
+    await waitFor(() => {
       expect(screen.getByRole('button', { name: /Load Report Template/i })).toBeInTheDocument();
     });
 
@@ -135,7 +142,7 @@ describe('Ultrasound Templates, Preview, Overwrite Protection, Back Confirmation
     });
 
     // Clicking Preview Report renders realistic A4 sheet with patient + findings + clinic branding
-    fireEvent.click(screen.getAllByRole('button', { name: /Preview Report/i })[0]);
+    fireEvent.click(screen.getByRole('button', { name: /Preview A4 Report/i }));
     expect(screen.getByLabelText('Printable Ultrasound Report Preview')).toBeInTheDocument();
     expect(screen.getAllByText(/Hanna Tesfaye/).length).toBeGreaterThanOrEqual(2);
     fireEvent.click(screen.getByRole('button', { name: /Back to Edit/i }));

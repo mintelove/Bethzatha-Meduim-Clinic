@@ -39,6 +39,25 @@ const ultrasoundRequestSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    originalSenderUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    recipientMode: {
+      type: String,
+      enum: ['ALL_RADIOLOGY', 'ALL_LAB', 'SPECIFIC_USER', 'DEFAULT_ADMIN'],
+      default: 'DEFAULT_ADMIN',
+    },
+    assignedRecipientUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    returnedToSenderAt: {
+      type: Date,
+      default: null,
+    },
     examinationType: { type: String, required: true, trim: true, maxlength: 160 },
     clinicalIndication: { type: String, trim: true, maxlength: 800, default: '' },
     priority: {

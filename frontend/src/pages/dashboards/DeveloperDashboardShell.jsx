@@ -73,7 +73,7 @@ function DeveloperOverviewPage() {
         <GlassNotification type="info" title="Isolated Maintenance Scope" message={status.dataScopeNotice} />
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))', gap: '0.85rem' }}>
         <GlassStatCard
           label="Database Status"
           value={status?.database?.pingOk ? 'Healthy' : loading ? '...' : 'Unavailable'}

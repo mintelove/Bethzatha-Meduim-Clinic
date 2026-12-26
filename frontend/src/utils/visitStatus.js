@@ -1,6 +1,8 @@
 export const ACTIVE_OPD_STATUSES = [
   'OPD_WAITING',
   'IN_CONSULTATION',
+  'ADMITTED',
+  'ADMISSION_PAYMENT_PENDING',
   'LAB_RESULTS_READY',
   'LAB_PAYMENT_PENDING',
   'LAB_PAYMENT_CONFIRMED',
@@ -28,6 +30,20 @@ export const VISIT_STATUS_META = {
     tone: 'cyan',
     bg: 'var(--wf-processing-bg)',
     color: 'var(--wf-processing)',
+  },
+  ADMITTED: {
+    label: 'Admitted (Inpatient Bed)',
+    shortLabel: 'Admitted',
+    tone: 'teal',
+    bg: 'rgba(13, 148, 136, 0.18)',
+    color: '#2dd4bf',
+  },
+  ADMISSION_PAYMENT_PENDING: {
+    label: 'Admission Payment Pending',
+    shortLabel: 'Bed Pay Pending',
+    tone: 'amber',
+    bg: 'var(--wf-pending-bg)',
+    color: 'var(--wf-pending)',
   },
   LAB_PAYMENT_PENDING: {
     label: 'Awaiting Lab Payment',

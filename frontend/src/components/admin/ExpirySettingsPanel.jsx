@@ -216,7 +216,7 @@ export default function ExpirySettingsPanel({ onSaved = null, compact = false })
 
   return (
     <GlassPanel id="expiry-notification-section">
-      <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <form onSubmit={handleSave} className="bmc-form">
         {/* Clean Hana-inspired header */}
         <div className="bmc-exp-header">
           <div>
@@ -263,8 +263,8 @@ export default function ExpirySettingsPanel({ onSaved = null, compact = false })
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '0.9rem',
-            padding: '0.8rem 0.95rem',
+            gap: '0.7rem',
+            padding: '0.65rem 0.85rem',
             borderRadius: '12px',
           }}
         >
@@ -323,7 +323,7 @@ export default function ExpirySettingsPanel({ onSaved = null, compact = false })
         </div>
 
         {/* Simple Lead Time & Unit Controls */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '0.75rem' }}>
+        <div className="bmc-form-grid bmc-form-grid--auto">
           <GlassInput
             type="number"
             min="1"

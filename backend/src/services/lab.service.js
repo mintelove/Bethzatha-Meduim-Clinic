@@ -36,6 +36,7 @@ import { recordAuditLog } from './audit.service.js';
 import { getIO } from '../config/socket.js';
 import { dispatchNotification } from './notification.service.js';
 import { recordPatientTransfer } from './transfer.service.js';
+import { resolveRoutingTargets } from './routing.service.js';
 import { computeRecentNotifications } from './dashboardTelemetry.service.js';
 import {
   CLINICAL_INTERPRETATION_DISCLAIMER,
@@ -384,7 +385,7 @@ const buildResultSummary = (items = []) => {
 const applyOpdRecipientHistoryScope = (filter, viewerUser) => {
   if (viewerUser?.role !== ROLES.OPD_DOCTOR) return;
   const scopeOr = [
-    { reportRecipientMode: { $ne: 'SELECTED' } },
+    { reportRecipientMode: { $nin: ['SELECTED', 'RETURN_TO_SENDER', 'SPECIFIC_USER', 'DEFAULT_ADMIN'] } },
     { orderedByDoctorId: viewerUser._id },
     { deliveredToDoctorIds: viewerUser._id },
   ];
@@ -529,9 +530,19 @@ export const listLabRequests = async (
   if (scope === 'HISTORICAL' && viewerUser?.role === ROLES.OPD_DOCTOR) {
     andConditions.push({
       $or: [
-        { reportRecipientMode: { $ne: 'SELECTED' } },
+        { reportRecipientMode: { $nin: ['SELECTED', 'RETURN_TO_SENDER', 'SPECIFIC_USER', 'DEFAULT_ADMIN'] } },
         { orderedByDoctorId: viewerUser._id },
         { deliveredToDoctorIds: viewerUser._id },
+      ],
+    });
+  }
+
+  if (viewerUser?.role === ROLES.LABORATORY) {
+    andConditions.push({
+      $or: [
+        { assignedRecipientUserId: null },
+        { assignedRecipientUserId: { $exists: false } },
+        { assignedRecipientUserId: viewerUser._id },
       ],
     });
   }
@@ -800,7 +811,9 @@ export const getLabRequestDetails = async (requestId, viewerUser = null) => {
   if (
     viewerUser?.role === ROLES.OPD_DOCTOR &&
     labRequest.workflowStatus === 'RESULTS_READY' &&
-    labRequest.reportRecipientMode === 'SELECTED'
+    ['SELECTED', 'RETURN_TO_SENDER', 'SPECIFIC_USER', 'DEFAULT_ADMIN'].includes(
+      labRequest.reportRecipientMode
+    )
   ) {
     const allowedIds = new Set((labRequest.deliveredToDoctorIds || []).map((d) => String(d._id || d)));
     const isOrderer =
@@ -1556,11 +1569,23 @@ const deliverFinalReportNotifications = async ({
       await recordPatientTransfer({
         patientId: labRequest.patientId,
         visitId: labRequest.visitId,
+        requestId: String(labRequest._id),
         fromDepartment: isRadiologyOnly ? 'RADIOLOGY' : 'LABORATORY',
         toDepartment: 'OPD',
         toRole: doc.role || ROLES.OPD_DOCTOR,
         fromUserId: labRequest.verifiedBy || null,
         toUserId: doc._id,
+        originalSenderUserId: labRequest.originalSenderUserId || labRequest.orderedByDoctorId || null,
+        originalRequestingOpdId: labRequest.orderedByDoctorId || null,
+        recipientMode:
+          recipientMode === 'RETURN_TO_SENDER' ||
+          recipientMode === 'DEFAULT_ADMIN' ||
+          recipientMode === 'SPECIFIC_USER' ||
+          recipientMode === 'SELECTED'
+            ? recipientMode
+            : 'ALL_OPD',
+        routingStatus: recipientMode === 'RETURN_TO_SENDER' ? 'RETURNED' : 'SENT',
+        returnedAt: recipientMode === 'RETURN_TO_SENDER' ? new Date() : null,
         reason: `${isRadiologyOnly ? 'Radiology' : 'Lab'} report finalized (${labRequest.requestNumber}): ${testSummary || 'Ready for review'}`,
         workflowStatus: 'RESULTS_READY',
         targetRoute: `/opd/consultation/${labRequest.visitId}?patientId=${labRequest.patientId}&visitId=${labRequest.visitId}&labRequestId=${labRequest._id}&tab=results`,
@@ -1615,7 +1640,7 @@ const deliverFinalReportNotifications = async ({
       `user:${doc._id.toString()}`
     );
   }
-  if (recipientMode === 'ALL') {
+  if (recipientMode === 'ALL' || recipientMode === 'ALL_OPD') {
     emitEvent(
       'lab:result_ready',
       {
@@ -1652,14 +1677,34 @@ export const finalizeLabRequestReport = async (
   actor,
   reqMeta = {}
 ) => {
-  const recipientMode = payload?.recipientMode === 'SELECTED' ? 'SELECTED' : 'ALL';
+  const rawMode = String(payload?.recipientMode || 'ALL').toUpperCase();
+  const recipientMode = [
+    'ALL',
+    'SELECTED',
+    'RETURN_TO_SENDER',
+    'ALL_OPD',
+    'DEFAULT_ADMIN',
+    'SPECIFIC_USER',
+  ].includes(rawMode)
+    ? rawMode
+    : 'ALL';
   const requestedIds = Array.from(
     new Set((payload?.recipientDoctorIds || []).map((id) => String(id)))
   );
 
-  // Resolve active OPD recipients dynamically from User collection
+  // Resolve active recipients dynamically from User collection
   let targetDoctors = [];
-  if (recipientMode === 'SELECTED') {
+  if (recipientMode === 'RETURN_TO_SENDER' || recipientMode === 'DEFAULT_ADMIN' || recipientMode === 'SPECIFIC_USER') {
+    const resolved = await resolveRoutingTargets({
+      mode: recipientMode,
+      targetUserId: payload?.recipientUserId || requestedIds[0] || null,
+      department: 'OPD',
+      requestId,
+      entityType: 'LaboratoryRequest',
+      workflow: 'LAB_TO_OPD',
+    });
+    targetDoctors = resolved.targetUsers;
+  } else if (recipientMode === 'SELECTED') {
     if (requestedIds.length === 0) {
       throw new ApiError(
         400,
@@ -1735,8 +1780,12 @@ export const finalizeLabRequestReport = async (
 
       const reportKind = isRadiologyOnly ? 'radiology' : 'laboratory';
       const deliverySummaryText =
-        recipientMode === 'ALL'
+        recipientMode === 'ALL' || recipientMode === 'ALL_OPD'
           ? `Final ${reportKind} report successfully sent to all active OPD doctors.`
+          : recipientMode === 'RETURN_TO_SENDER'
+          ? `Final ${reportKind} report returned to original sender (${formatRecipientListText(targetDoctors)}).`
+          : recipientMode === 'DEFAULT_ADMIN'
+          ? `Final ${reportKind} report successfully sent to Default Admin (${formatRecipientListText(targetDoctors)}).`
           : `Final ${reportKind} report successfully sent to ${formatRecipientListText(targetDoctors)}.`;
 
       const results = await LaboratoryResult.find({ labRequestId: requestId }).session(session);
@@ -1785,6 +1834,9 @@ export const finalizeLabRequestReport = async (
 
       labRequest.workflowStatus = 'RESULTS_READY';
       labRequest.completedAt = now;
+      if (recipientMode === 'RETURN_TO_SENDER') {
+        labRequest.returnedToSenderAt = now;
+      }
       labRequest.reportRecipientMode = recipientMode;
       labRequest.deliveredToDoctorIds = targetDoctors.map((d) => d._id);
       labRequest.deliverySummaryText = deliverySummaryText;

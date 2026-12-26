@@ -274,7 +274,7 @@ export default function WalkInPharmacyPosPage() {
       )}
 
       {tab === 'NEW_SALE' ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '1rem', alignItems: 'start' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '0.72rem', alignItems: 'start' }}>
           {/* Left: Verified Medicine Catalog Search */}
           <GlassPanel>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -283,7 +283,7 @@ export default function WalkInPharmacyPosPage() {
                 Only verified non-expired stock is sellable
               </span>
             </div>
-            <div style={{ marginBottom: '0.85rem' }}>
+            <div style={{ marginBottom: '0.55rem' }}>
               <GlassInput
                 placeholder="Search medicine name, generic, brand, strength, category..."
                 value={medSearch}
@@ -357,7 +357,7 @@ export default function WalkInPharmacyPosPage() {
             <h3 style={{ fontSize: '1.02rem', fontWeight: 800, marginBottom: '0.75rem' }}>
               POS Cart &amp; Payment Checkout
             </h3>
-            <form onSubmit={handleCheckout} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <form onSubmit={handleCheckout} className="bmc-form">
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <GlassButton
                   type="button"

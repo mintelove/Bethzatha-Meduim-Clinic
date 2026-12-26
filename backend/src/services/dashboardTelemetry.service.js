@@ -232,6 +232,8 @@ export const computeInventoryIntelligence = async (settings, { includeMovements 
       if (settings?.expiryAlertsEnabled !== false && exp <= nearExpiryThreshold && nearExpiryList.length < 6) {
         nearExpiryList.push({
           _id: b._id,
+          batchId: b._id,
+          medicineId: b.medicineId?._id || b.medicineId,
           batchNumber: b.batchNumber,
           medicineCode: b.medicineId?.sku || '',
           medicineName: b.medicineId?.genericName || 'Medicine',

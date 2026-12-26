@@ -85,6 +85,11 @@ export const storeService = {
     return res.data.data.batches;
   },
 
+  async getBatchDetails(batchId, params = {}) {
+    const res = await api.get(`/store/batches/${encodeURIComponent(batchId)}`, { params });
+    return res.data.data;
+  },
+
   async addDirectBatch(payload) {
     const res = await api.post('/store/batches', payload);
     return res.data.data;
@@ -92,6 +97,11 @@ export const storeService = {
 
   async verifyBatch(batchId, payload) {
     const res = await api.patch(`/store/batches/${batchId}/verify`, payload);
+    return res.data.data.batch;
+  },
+
+  async updateBatch(batchId, payload) {
+    const res = await api.patch(`/store/batches/${batchId}`, payload);
     return res.data.data.batch;
   },
 
@@ -175,6 +185,14 @@ export const storeService = {
   async getProfitAnalytics(params = {}) {
     const res = await api.get('/store/profit', { params });
     return res.data.data;
+  },
+
+  async downloadProfitReportPdf(params = {}) {
+    const res = await api.get('/store/profit', {
+      params: { ...params, format: 'pdf' },
+      responseType: 'blob',
+    });
+    return res.data;
   },
 
   async getMedicineProfitDetails(medicineId, params = {}) {

@@ -14,6 +14,7 @@ import {
   DatabaseBackup,
   UserCog,
   CalendarX2,
+  BedDouble,
 } from 'lucide-react';
 import {
   GlassPanel,
@@ -29,10 +30,12 @@ import ResetDataPanel from '../../components/admin/ResetDataPanel';
 import DeveloperAccessPanel from '../../components/admin/DeveloperAccessPanel';
 import LabQuickAccessPanel from '../../components/admin/LabQuickAccessPanel';
 import ExpirySettingsPanel from '../../components/admin/ExpirySettingsPanel';
+import BedAdmissionSettingsPanel from '../../components/admin/BedAdmissionSettingsPanel';
 import { useAuth } from '../../context/AuthContext';
 
 const BASE_SETTINGS_TABS = [
   { key: 'config', label: 'Clinic Config', icon: Settings },
+  { key: 'admissions', label: 'Clinic Admission & Bed Assignment', icon: BedDouble },
   { key: 'expiry', label: 'Expiry Notifications', icon: CalendarX2 },
   { key: 'reset', label: 'Reset & Data Management', icon: AlertTriangle, danger: true },
   { key: 'lab', label: 'Lab Quick Access', icon: FlaskConical },
@@ -111,6 +114,8 @@ export default function ClinicSettingsPage() {
         allowAppointments: Boolean(form.allowAppointments),
         registrationFee: Number(form.registrationFee),
         consultationFee: Number(form.consultationFee),
+        bedAdmissionDailyFee: Number(form.bedAdmissionDailyFee ?? 400),
+        bedAdmissionLateGraceMinutes: Number(form.bedAdmissionLateGraceMinutes ?? 60),
         receptionMaxReportDays: Number(form.receptionMaxReportDays || 7),
         allowPartialPayments: Boolean(form.allowPartialPayments),
         allowPartialDispensing: Boolean(form.allowPartialDispensing),
@@ -177,7 +182,7 @@ export default function ClinicSettingsPage() {
       />
 
       <GlassPanel style={{ padding: '0.6rem' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }} role="tablist" aria-label="Settings sections">
+        <div className="admin-settings-tabs" role="tablist" aria-label="Settings sections">
           {settingsTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.key;
@@ -199,6 +204,7 @@ export default function ClinicSettingsPage() {
         </div>
       </GlassPanel>
 
+      {activeTab === 'admissions' && <BedAdmissionSettingsPanel />}
       {activeTab === 'expiry' && <ExpirySettingsPanel />}
       {activeTab === 'reset' && <ResetDataPanel />}
       {isDeveloper && activeTab === 'developer' && <DeveloperAccessPanel />}
@@ -226,10 +232,10 @@ export default function ClinicSettingsPage() {
         <GlassNotification type={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />
       )}
 
-      {activeTab === 'config' && <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {activeTab === 'config' && <form onSubmit={handleSave} className="bmc-form">
         <GlassPanel>
-          <h3 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.75rem' }}>Identity & Branding</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+          <h3 className="bmc-form-section__title" style={{ marginBottom: '0.55rem' }}>Identity & Branding</h3>
+          <div className="bmc-form-grid bmc-form-grid--3">
             <GlassInput label="Clinic Name (EN)" value={form.clinicNameEn || ''} onChange={(e) => setForm((p) => ({ ...p, clinicNameEn: e.target.value }))} />
             <GlassInput label="Clinic Name (AM)" value={form.clinicNameAm || ''} onChange={(e) => setForm((p) => ({ ...p, clinicNameAm: e.target.value }))} />
             <GlassInput label="Clinic Logo URL" value={form.clinicLogoUrl || ''} onChange={(e) => setForm((p) => ({ ...p, clinicLogoUrl: e.target.value }))} />
@@ -240,8 +246,8 @@ export default function ClinicSettingsPage() {
         </GlassPanel>
 
         <GlassPanel>
-          <h3 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.75rem' }}>Locale, Theme & Identifiers</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.75rem' }}>
+          <h3 className="bmc-form-section__title" style={{ marginBottom: '0.55rem' }}>Locale, Theme & Identifiers</h3>
+          <div className="bmc-form-grid bmc-form-grid--3">
             <GlassInput label="Currency" value={form.currency || 'ETB'} onChange={(e) => setForm((p) => ({ ...p, currency: e.target.value }))} />
             <GlassInput label="Timezone (IANA)" value={form.timezone || 'Africa/Addis_Ababa'} onChange={(e) => setForm((p) => ({ ...p, timezone: e.target.value }))} />
             <GlassSelect
@@ -262,8 +268,8 @@ export default function ClinicSettingsPage() {
         </GlassPanel>
 
         <GlassPanel>
-          <h3 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.75rem' }}>Receipt, Lab Report, Finance & Inventory Policies</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+          <h3 className="bmc-form-section__title" style={{ marginBottom: '0.55rem' }}>Receipt, Lab Report, Finance & Inventory Policies</h3>
+          <div className="bmc-form-grid bmc-form-grid--3">
             <GlassInput label="Receipt Header Note" value={form.receiptHeaderNote || ''} onChange={(e) => setForm((p) => ({ ...p, receiptHeaderNote: e.target.value }))} />
             <GlassInput label="Receipt Footer Note" value={form.receiptFooterNote || ''} onChange={(e) => setForm((p) => ({ ...p, receiptFooterNote: e.target.value }))} />
             <GlassInput label="Lab Report Header Note" value={form.labReportHeaderNote || ''} onChange={(e) => setForm((p) => ({ ...p, labReportHeaderNote: e.target.value }))} />
@@ -274,15 +280,8 @@ export default function ClinicSettingsPage() {
           </div>
 
           <div
-            className="glass-surface"
-            style={{
-              marginTop: '1rem',
-              padding: '0.95rem 1rem',
-              borderRadius: 'var(--radius-md)',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-              gap: '0.85rem',
-            }}
+            className="glass-surface bmc-form-section bmc-form-grid bmc-form-grid--2"
+            style={{ marginTop: '0.7rem' }}
           >
             <div>
               <GlassInput
@@ -350,7 +349,7 @@ export default function ClinicSettingsPage() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', marginTop: '1rem', fontSize: '0.88rem' }}>
+          <div className="bmc-form-meta-row" style={{ marginTop: '0.65rem' }}>
             <label style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
               <input type="checkbox" checked={Boolean(form.allowPartialPayments)} onChange={(e) => setForm((p) => ({ ...p, allowPartialPayments: e.target.checked }))} />
               <span>Allow Partial Invoice Payments</span>
@@ -367,15 +366,8 @@ export default function ClinicSettingsPage() {
 
           {/* Configurable Ultrasound Examination Types */}
           <div
-            className="glass-surface"
-            style={{
-              marginTop: '1rem',
-              padding: '0.95rem 1rem',
-              borderRadius: 'var(--radius-md)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.65rem',
-            }}
+            className="glass-surface bmc-form-section bmc-form-section--compact"
+            style={{ marginTop: '0.65rem' }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, fontSize: '0.9rem' }}>
@@ -454,7 +446,74 @@ export default function ClinicSettingsPage() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
+          {/* Clinic Admission & Bed Pricing */}
+          <div
+            className="glass-surface bmc-form-section"
+            style={{ marginTop: '0.7rem' }}
+            id="clinic-admission-pricing-section"
+          >
+            <div className="bmc-form-section__head">
+              <div>
+                <h4 className="bmc-form-section__title">Clinic Admission &amp; Bed Pricing</h4>
+                <p className="bmc-form-section__sub">
+                  Configure the active daily bed admission price (default 400 ETB/day) and late-discharge grace window. Changes apply to future admissions only; already-admitted patients keep their snapshotted daily rate.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span
+                  className="glass-sidebar__badge"
+                  style={{ background: 'var(--status-success-bg)', color: 'var(--status-success)', fontWeight: 800 }}
+                >
+                  Active Rate: {Number(form.bedAdmissionDailyFee ?? 400).toFixed(2)} {form.currency || 'ETB'}/day
+                </span>
+                <GlassButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<BedDouble size={13} />}
+                  onClick={() => setActiveTab('admissions')}
+                >
+                  Manage Rooms, Beds &amp; Room Prices
+                </GlassButton>
+              </div>
+            </div>
+            <div className="bmc-form-grid bmc-form-grid--2">
+              <div>
+                <GlassInput
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  label={`Daily Bed Admission Price (${form.currency || 'ETB'}/day)`}
+                  value={form.bedAdmissionDailyFee ?? 400}
+                  onChange={(e) => setForm((p) => ({ ...p, bedAdmissionDailyFee: e.target.value }))}
+                />
+                {form.bedAdmissionFeeUpdatedAt && (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.3rem' }}>
+                    Last updated {new Date(form.bedAdmissionFeeUpdatedAt).toLocaleString()}
+                    {form.bedAdmissionFeeUpdatedBy?.displayName || form.bedAdmissionFeeUpdatedBy?.username
+                      ? ` by ${form.bedAdmissionFeeUpdatedBy.displayName || form.bedAdmissionFeeUpdatedBy.username}`
+                      : ''}
+                  </div>
+                )}
+              </div>
+              <div>
+                <GlassInput
+                  type="number"
+                  min="0"
+                  max="720"
+                  step="1"
+                  label="Late-Discharge Grace Window (Minutes)"
+                  value={form.bedAdmissionLateGraceMinutes ?? 60}
+                  onChange={(e) => setForm((p) => ({ ...p, bedAdmissionLateGraceMinutes: e.target.value }))}
+                />
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.3rem' }}>
+                  Stays exceeding 24h periods beyond this grace window round up to an additional billable day.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="bmc-form-actions bmc-form-actions--divider" style={{ marginTop: '0.68rem' }}>
             <GlassButton type="submit" loading={saving} leftIcon={<Save size={16} />}>
               {t('common.save')}
             </GlassButton>

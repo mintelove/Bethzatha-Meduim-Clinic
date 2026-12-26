@@ -387,7 +387,7 @@ export default function UltrasoundTemplatesPage() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))',
             gap: '0.75rem',
             marginTop: '0.9rem',
           }}
@@ -530,8 +530,8 @@ export default function UltrasoundTemplatesPage() {
         size="xl"
         title={form._id ? `Edit Ultrasound Template — ${form.name}` : 'Create Ultrasound Report Template'}
       >
-        <form onSubmit={handleSaveTemplate} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+        <form onSubmit={handleSaveTemplate} className="bmc-form">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '0.75rem' }}>
             <GlassInput
               label="Template Name *"
               required
@@ -599,7 +599,7 @@ export default function UltrasoundTemplatesPage() {
             onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
           />
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '0.75rem' }}>
             <GlassInput
               label="Indication Placeholder"
               value={form.indicationPlaceholder}
@@ -622,7 +622,7 @@ export default function UltrasoundTemplatesPage() {
             />
           </div>
 
-          <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap', fontSize: '0.85rem' }}>
+          <div className="bmc-form-meta-row">
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
               <input
                 type="checkbox"
@@ -679,7 +679,7 @@ export default function UltrasoundTemplatesPage() {
                   className={`us-section-card us-section-card--${sec.accentColor || 'cyan'}`}
                   style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}
                 >
-                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 1fr) 130px auto', gap: '0.5rem', alignItems: 'end' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(130px, 100%), 1fr))', gap: '0.5rem', alignItems: 'end' }}>
                     <GlassInput
                       label={`Section #${idx + 1} Title *`}
                       required

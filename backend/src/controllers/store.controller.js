@@ -17,8 +17,10 @@ import {
   createPurchase,
   listPurchases,
   listBatches,
+  getBatchDetails,
   addDirectStockBatch,
   verifyStockBatch,
+  updateStockBatch,
   updateExpiryAlertWindow,
   recordBatchAdjustment,
   listStockTransactions,
@@ -38,6 +40,7 @@ import {
 } from '../services/store.service.js';
 
 import { initializeMedicineBatches } from '../services/batchInitialization.service.js';
+import { generatePharmacyProfitPdfBuffer } from '../services/pharmacyProfitExport.service.js';
 
 const getReqMeta = (req) => ({
   ipAddress: req.ip || '',
@@ -198,6 +201,16 @@ export const getBatches = asyncHandler(async (req, res) => {
   return sendSuccess(res, { message: 'Inventory batches retrieved.', data: { batches } });
 });
 
+export const getBatchById = asyncHandler(async (req, res) => {
+  const details = await getBatchDetails(req.params.id, {
+    medicineId: req.query.medicineId,
+  });
+  return sendSuccess(res, {
+    message: 'Inventory batch details retrieved.',
+    data: details,
+  });
+});
+
 export const postDirectBatch = asyncHandler(async (req, res) => {
   const data = await addDirectStockBatch(req.body, req.user, getReqMeta(req));
   return sendSuccess(res, {
@@ -211,6 +224,14 @@ export const patchVerifyBatch = asyncHandler(async (req, res) => {
   const batch = await verifyStockBatch(req.params.id, req.body, req.user, getReqMeta(req));
   return sendSuccess(res, {
     message: 'Batch details and expiry verified; stock is now active for FEFO dispensing.',
+    data: { batch },
+  });
+});
+
+export const patchBatch = asyncHandler(async (req, res) => {
+  const batch = await updateStockBatch(req.params.id, req.body, req.user, getReqMeta(req));
+  return sendSuccess(res, {
+    message: 'Medicine batch updated successfully and expiry alerts recalculated.',
     data: { batch },
   });
 });
@@ -323,7 +344,10 @@ export const postDispense = asyncHandler(async (req, res) => {
 export const getReports = asyncHandler(async (req, res) => {
   const report = await getInventoryReport(req.query);
   if (req.query.format === 'pdf') {
-    const buffer = await generateInventoryReportPdfBuffer(report);
+    const buffer = await generateInventoryReportPdfBuffer(report, {
+      orientation: req.query.orientation,
+      preparedBy: req.user?.displayName || req.user?.username || '',
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
@@ -352,6 +376,24 @@ export const getReports = asyncHandler(async (req, res) => {
 
 export const getProfitSummary = asyncHandler(async (req, res) => {
   const data = await getPharmacyProfitAnalytics(req.query);
+  if (req.query.format === 'pdf') {
+    const buffer = await generatePharmacyProfitPdfBuffer(data, {
+      orientation: req.query.orientation,
+      preparedBy: req.user?.displayName || req.user?.username || '',
+      filtersSummary: [
+        req.query.category && req.query.category !== 'ALL' ? `Category: ${req.query.category}` : 'All Categories',
+        ...(req.query.q ? [`Search: "${req.query.q}"`] : []),
+      ].join(' · '),
+    });
+    const start = data?.filterWindow?.startDate || 'start';
+    const end = data?.filterWindow?.endDate || 'present';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="bethzatha-pharmacy-profit-report-${start}_to_${end}.pdf"`
+    );
+    return res.send(buffer);
+  }
   return sendSuccess(res, {
     message: 'Pharmacy profit and sales analytics computed from verified dispensing records.',
     data,

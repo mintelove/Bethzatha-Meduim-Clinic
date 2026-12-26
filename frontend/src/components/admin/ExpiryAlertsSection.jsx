@@ -14,6 +14,8 @@ import {
   ShieldCheck,
   ArrowRight,
   Info,
+  Edit3,
+  Eye,
 } from 'lucide-react';
 import {
   GlassPanel,
@@ -28,6 +30,7 @@ import { adminService } from '../../services/admin.service';
 import { useSocket } from '../../context/SocketContext';
 import { ClinicLoadingAnimation } from '../common/ClinicLoadingAnimation';
 import ExpirySettingsPanel from './ExpirySettingsPanel';
+import EditBatchModal from './EditBatchModal';
 
 const STATUS_META = {
   EXPIRED: { label: 'Expired', short: 'Critical / Expired', color: '#ef4444' },
@@ -72,6 +75,7 @@ export default function ExpiryAlertsSection({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [configOpen, setConfigOpen] = useState(false);
+  const [editAlertBatch, setEditAlertBatch] = useState(null);
   const [viewMode, setViewMode] = useState('cards'); // "cards" (Hana-style) | "table"
   const [expandedIds, setExpandedIds] = useState({});
 
@@ -233,6 +237,17 @@ export default function ExpiryAlertsSection({
     );
   }
 
+  const buildBatchDetailsUrl = (item) => {
+    const batchId = item?.batchId || item?._id;
+    if (!batchId) return '/admin/store/purchases?tab=BATCHES';
+    const params = new URLSearchParams();
+    params.set('tab', 'BATCHES');
+    params.set('batchId', String(batchId));
+    const medId = typeof item?.medicineId === 'object' ? item.medicineId?._id : item?.medicineId;
+    if (medId) params.set('medicineId', String(medId));
+    return `/admin/store/purchases?${params.toString()}`;
+  };
+
   const columns = [
     {
       key: 'medicineName',
@@ -293,6 +308,45 @@ export default function ExpiryAlertsSection({
         <span className={`bmc-exp-pill bmc-exp-pill--${r.expiryStatus}`}>
           {(STATUS_META[r.expiryStatus] || STATUS_META.SAFE).label}
         </span>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (r) => (
+        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+          <GlassButton
+            size="sm"
+            variant="primary"
+            leftIcon={<Eye size={13} />}
+            onClick={() => navigate(buildBatchDetailsUrl(r))}
+          >
+            View Details
+          </GlassButton>
+          <GlassButton
+            size="sm"
+            variant="ghost"
+            leftIcon={<Edit3 size={13} />}
+            onClick={() =>
+              setEditAlertBatch({
+                _id: r._id,
+                batchNumber: r.batchNumber,
+                expiryDate: r.expiryDate || r.expiryYmd,
+                remainingQuantity: r.availableQuantity,
+                unitCost: r.purchasePrice,
+                sellingPrice: r.sellingPrice ?? null,
+                medicineId: {
+                  _id: r.medicineId,
+                  medicineName: r.medicineName,
+                  genericName: r.genericName,
+                  sku: r.sku,
+                },
+              })
+            }
+          >
+            Edit Expiry
+          </GlassButton>
+        </div>
       ),
     },
   ];
@@ -529,19 +583,43 @@ export default function ExpiryAlertsSection({
                   <div className="bmc-exp-row__actions">
                     <GlassButton
                       size="sm"
-                      variant="ghost"
-                      leftIcon={isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                      onClick={() => toggleExpand(item._id)}
+                      variant="primary"
+                      leftIcon={<Eye size={13} />}
+                      data-testid={`expiry-card-view-details-${item.batchNumber}`}
+                      onClick={() => navigate(buildBatchDetailsUrl(item))}
                     >
-                      {isExpanded ? 'Hide Details' : 'Details'}
+                      View Details
                     </GlassButton>
                     <GlassButton
                       size="sm"
                       variant="secondary"
-                      rightIcon={<ArrowRight size={13} />}
-                      onClick={() => navigate(`/admin/store/catalog?q=${encodeURIComponent(item.genericName || item.medicineName)}`)}
+                      leftIcon={<Edit3 size={13} />}
+                      onClick={() =>
+                        setEditAlertBatch({
+                          _id: item._id,
+                          batchNumber: item.batchNumber,
+                          expiryDate: item.expiryDate || item.expiryYmd,
+                          remainingQuantity: item.availableQuantity,
+                          unitCost: item.purchasePrice,
+                          sellingPrice: item.sellingPrice ?? null,
+                          medicineId: {
+                            _id: item.medicineId,
+                            medicineName: item.medicineName,
+                            genericName: item.genericName,
+                            sku: item.sku,
+                          },
+                        })
+                      }
                     >
-                      Manage Batch
+                      Edit Expiry
+                    </GlassButton>
+                    <GlassButton
+                      size="sm"
+                      variant="ghost"
+                      leftIcon={isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      onClick={() => toggleExpand(item._id)}
+                    >
+                      {isExpanded ? 'Hide Info' : 'Quick Info'}
                     </GlassButton>
                   </div>
                 </div>
@@ -586,6 +664,15 @@ export default function ExpiryAlertsSection({
         <span><strong>Expiring Drugs</strong> = Critical (0–7d) + Urgent (8–30d) + Expiring Soon (within threshold)</span>
         <span><strong>Value at Risk</strong> = Remaining Qty × Batch Purchase Cost</span>
       </div>
+
+      <EditBatchModal
+        isOpen={Boolean(editAlertBatch)}
+        batch={editAlertBatch}
+        onClose={() => setEditAlertBatch(null)}
+        onSaved={() => {
+          loadAlerts();
+        }}
+      />
 
       <GlassModal
         isOpen={configOpen}

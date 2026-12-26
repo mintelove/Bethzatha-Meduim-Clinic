@@ -42,6 +42,14 @@ const settingSchema = new mongoose.Schema(
     },
     consultationFee: { type: Number, default: 200, min: 0 },
     ultrasoundFee: { type: Number, default: 500, min: 0 },
+    bedAdmissionDailyFee: { type: Number, default: 400, min: 0 },
+    bedAdmissionLateGraceMinutes: { type: Number, default: 60, min: 0, max: 720 },
+    bedAdmissionFeeUpdatedAt: { type: Date, default: null },
+    bedAdmissionFeeUpdatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     allowPartialPayments: { type: Boolean, default: false },
     maxDiscountPercent: { type: Number, default: 20, min: 0, max: 100 },
     enabledPaymentMethods: {

@@ -18,7 +18,6 @@ import {
   applyDateFilterToSearchParams,
 } from '../../utils/dateFilter';
 import { receptionService } from '../../services/reception.service';
-import { labService } from '../../services/lab.service';
 import { advancedService } from '../../services/advanced.service';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
 import { getPatientStatusToneMeta } from '../../utils/visitStatus';
@@ -46,8 +45,6 @@ export default function ReturningPatientsPage() {
   const [reactivateTarget, setReactivateTarget] = useState(null);
   const [qrScanOpen, setQrScanOpen] = useState(false);
   const [qrInput, setQrInput] = useState('');
-  const [opdDoctors, setOpdDoctors] = useState([]);
-  const [doctorSearch, setDoctorSearch] = useState('');
   const [patientAppointments, setPatientAppointments] = useState([]);
   const [visitForm, setVisitForm] = useState({
     visitType: 'FOLLOW_UP',
@@ -59,17 +56,6 @@ export default function ReturningPatientsPage() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [historyPatientId, setHistoryPatientId] = useState(null);
-
-  useEffect(() => {
-    if (typeof labService.getOpdDoctors === 'function') {
-      labService
-        .getOpdDoctors()
-        .then((docs) => {
-          if (Array.isArray(docs)) setOpdDoctors(docs);
-        })
-        .catch(() => {});
-    }
-  }, []);
 
   const registeredTodayOnly = searchParams.get('registeredToday') === 'true';
   const [dateFilter, setDateFilter] = useState(() =>
@@ -180,7 +166,6 @@ export default function ReturningPatientsPage() {
       includeRegistrationFee: false,
       includeConsultationFee: false,
     });
-    setDoctorSearch('');
     setVisitOpen(true);
   };
 
@@ -395,7 +380,7 @@ export default function ReturningPatientsPage() {
             label="Registration Date"
           />
         </div>
-        <div style={{ marginBottom: '1rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ marginBottom: '0.6rem', display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <div style={{ flex: '1 1 260px' }}>
             <GlassInput
               placeholder={t('patients.searchPlaceholder')}
@@ -516,7 +501,7 @@ export default function ReturningPatientsPage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))',
               gap: '1rem',
             }}
           >
@@ -581,7 +566,7 @@ export default function ReturningPatientsPage() {
           </div>
 
           {patientAppointments.some((a) => ['SCHEDULED', 'CONFIRMED', 'RESCHEDULED'].includes(a.status)) && (
-            <div className="glass-surface" style={{ padding: '0.9rem', borderRadius: 'var(--radius-md)', marginTop: '0.85rem' }}>
+            <div className="glass-surface" style={{ padding: '0.72rem', borderRadius: 'var(--radius-md)', marginTop: '0.65rem' }}>
               <div style={{ fontWeight: 700, marginBottom: '0.5rem' }}>
                 Scheduled Appointments (No Registration Fee on Check-In)
               </div>
@@ -627,7 +612,7 @@ export default function ReturningPatientsPage() {
           )}
 
           {profile.invoices?.some((inv) => inv.status !== 'PAID') && (
-            <div style={{ marginTop: '0.85rem' }}>
+            <div style={{ marginTop: '0.65rem' }}>
               <GlassButton onClick={() => navigate('/reception/cashier')}>
                 {t('cashier.collectPayment')}
               </GlassButton>
@@ -642,7 +627,7 @@ export default function ReturningPatientsPage() {
         title={t('patients.editDemographics')}
         closeLabel={t('common.close')}
       >
-        <form onSubmit={handleSaveDemographics} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleSaveDemographics} className="bmc-form">
           <GlassInput
             label={t('patients.fullName')}
             value={editForm.fullName || ''}

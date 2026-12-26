@@ -42,6 +42,7 @@ import LabQuickAccessPanel from '../../components/admin/LabQuickAccessPanel';
 import ReceptionQuickAccessPanel from '../../components/admin/ReceptionQuickAccessPanel';
 import ExpiryAlertsSection from '../../components/admin/ExpiryAlertsSection';
 import AdminTopPriorityAlerts from '../../components/admin/AdminTopPriorityAlerts';
+import AdminBedAdmissionOverview from '../../components/admin/AdminBedAdmissionOverview';
 import {
   RecentTransactionsTable,
   RecentPatientActivityTable,
@@ -307,7 +308,7 @@ export default function AdminDashboardPage() {
             value: `${invStats.lowStockItems ?? 0} low`,
             tone: (invStats.lowStockItems ?? 0) > 0 ? 'red' : 'teal',
             icon: Pill,
-            onClick: () => navigate('/admin/store/catalog?availability=LOW_STOCK'),
+            onClick: () => navigate('/admin/store/catalog?availability=STOCK_ALERTS'),
           },
         ]}
       />
@@ -412,7 +413,10 @@ export default function AdminDashboardPage() {
         </div>
       </DashboardSection>
 
-      {/* SECTION 2: 7-STAGE CLINICAL PATIENT FLOW MONITOR */}
+      {/* SECTION 2: CLINIC ADMISSION & BED OVERVIEW */}
+      <AdminBedAdmissionOverview />
+
+      {/* SECTION 3: 7-STAGE CLINICAL PATIENT FLOW MONITOR */}
       <PatientFlowPipeline
         flow={data?.patientFlowStages || {
           totalRegistered: ps.totalVisits ?? 0,
@@ -566,8 +570,22 @@ export default function AdminDashboardPage() {
         canAddStock
         onViewStock={() => navigate('/admin/store/catalog')}
         onAddStock={() => navigate('/admin/store/catalog')}
-        onViewExpiring={() => navigate('/admin/store/catalog?availability=NEAR_EXPIRY')}
-        onMetricSelect={(avail) => navigate(`/admin/store/catalog?availability=${avail}`)}
+        onViewExpiring={() => navigate('/admin/expiry-alerts')}
+        onMetricSelect={(avail) =>
+          avail === 'NEAR_EXPIRY'
+            ? navigate('/admin/expiry-alerts')
+            : navigate(`/admin/store/catalog?availability=${avail}`)
+        }
+        onSelectBatch={(b) => {
+          const bid = b?.batchId || b?._id;
+          const mid = typeof b?.medicineId === 'object' ? b.medicineId?._id : b?.medicineId;
+          if (!bid) return;
+          navigate(
+            `/admin/store/purchases?tab=BATCHES&batchId=${encodeURIComponent(bid)}${
+              mid ? `&medicineId=${encodeURIComponent(mid)}` : ''
+            }`
+          );
+        }}
       />
 
       {/* SECTION 4.5: DIRECT RECEPTION, LABORATORY & STOCK ACCESS */}

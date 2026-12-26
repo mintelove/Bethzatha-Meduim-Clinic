@@ -14,6 +14,7 @@ import PatientVisit from '../models/PatientVisit.js';
 import VitalSign from '../models/VitalSign.js';
 import Allergy from '../models/Allergy.js';
 import Consultation from '../models/Consultation.js';
+import ConsultationDraft, { DRAFT_SECTIONS } from '../models/ConsultationDraft.js';
 import Diagnosis from '../models/Diagnosis.js';
 import TestCategory from '../models/TestCategory.js';
 import LaboratoryTestType from '../models/LaboratoryTestType.js';
@@ -22,6 +23,7 @@ import LaboratoryRequestItem from '../models/LaboratoryRequestItem.js';
 import LaboratoryResult from '../models/LaboratoryResult.js';
 import UltrasoundReport from '../models/UltrasoundReport.js';
 import UltrasoundRequest from '../models/UltrasoundRequest.js';
+import Admission from '../models/Admission.js';
 import User from '../models/User.js';
 import Prescription from '../models/Prescription.js';
 import PrescriptionItem from '../models/PrescriptionItem.js';
@@ -39,6 +41,12 @@ import {
   VISIT_STATUSES,
 } from '../config/constants.js';
 import { ApiError } from '../utils/ApiError.js';
+import { ETU_ULTRASOUND_TEMPLATES } from '../constants/etuUltrasoundTemplates.js';
+import {
+  sanitizeReportHtml,
+  extractPlainTextFromHtml,
+  parseHtmlToPdfBlocks,
+} from '../utils/sanitizeReportHtml.js';
 import {
   getLocalYmd,
   resolveDateIntervals,
@@ -54,6 +62,7 @@ import { recordAuditLog } from './audit.service.js';
 import { getIO } from '../config/socket.js';
 import { dispatchNotification } from './notification.service.js';
 import { recordPatientTransfer, acknowledgeTransfersByVisit } from './transfer.service.js';
+import { resolveRoutingTargets } from './routing.service.js';
 import {
   inferInterpretationMode,
   getDefaultWholeTestInterpretationTemplates,
@@ -397,6 +406,8 @@ export const getOpdQueue = async (
           $in: [
             VISIT_STATUSES.OPD_WAITING,
             VISIT_STATUSES.IN_CONSULTATION,
+            VISIT_STATUSES.ADMITTED,
+            VISIT_STATUSES.ADMISSION_PAYMENT_PENDING,
             VISIT_STATUSES.LAB_RESULTS_READY,
             VISIT_STATUSES.LAB_PAYMENT_PENDING,
             VISIT_STATUSES.LAB_PAYMENT_CONFIRMED,
@@ -423,7 +434,16 @@ export const getOpdQueue = async (
   );
   const visitDateClause = buildVisitDateMongoClause(resolvedDates);
   if (visitDateClause) {
-    conditions.push(visitDateClause);
+    if (!hasExplicitDate) {
+      conditions.push({
+        $or: [
+          visitDateClause,
+          { status: { $in: [VISIT_STATUSES.ADMITTED, VISIT_STATUSES.ADMISSION_PAYMENT_PENDING] } },
+        ],
+      });
+    } else {
+      conditions.push(visitDateClause);
+    }
   }
   if (viewerUser?.role === ROLES.OPD_DOCTOR && assignedScope !== 'ALL') {
     conditions.push({
@@ -585,52 +605,68 @@ const ACTIVE_OPD_HISTORY_VISIT_STATUSES = [
 
 export const startNewConsultationForPatient = async (patientId, payload = {}, actor, reqMeta = {}) => {
   const patient = await Patient.findById(patientId);
-  if (!patient || !patient.isActive) {
+  if (!patient || patient.isActive === false) {
     throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Active patient record not found.');
   }
 
-  await expirePreviousDayOpdQueueEntries({ force: true, emitSocket: false });
+  await expirePreviousDayOpdQueueEntries({ force: true, emitSocket: false }).catch(() => {});
   const todayBucket = getClinicTodayBucket();
+  const forceNew = Boolean(payload?.forceNew);
 
-  const existingActive = await PatientVisit.findOne({
-    patientId: patient._id,
-    visitDateBucket: todayBucket,
-    status: { $in: ACTIVE_OPD_HISTORY_VISIT_STATUSES },
-  }).sort({ createdAt: -1 });
+  const existingActive = !forceNew
+    ? await PatientVisit.findOne({
+        patientId: patient._id,
+        visitDateBucket: todayBucket,
+        status: { $in: ACTIVE_OPD_HISTORY_VISIT_STATUSES },
+      }).sort({ createdAt: -1 })
+    : null;
 
-  if (existingActive) {
-    if (existingActive.status === VISIT_STATUSES.OPD_WAITING) {
+  // Never trap the doctor in a visit whose consultation is already FINALIZED;
+  // only reuse an OPD_WAITING visit (accepting it) or an open, unfinalized consultation visit.
+  let reusableVisit = existingActive;
+  if (reusableVisit && reusableVisit.status !== VISIT_STATUSES.OPD_WAITING) {
+    const hasFinalizedConsult = await Consultation.exists({
+      visitId: reusableVisit._id,
+      clinicalStatus: 'FINALIZED',
+    });
+    if (hasFinalizedConsult) {
+      reusableVisit = null;
+    }
+  }
+
+  if (reusableVisit) {
+    if (reusableVisit.status === VISIT_STATUSES.OPD_WAITING) {
       const now = new Date();
-      existingActive.assignedDoctorId = actor._id;
-      existingActive.status = VISIT_STATUSES.IN_CONSULTATION;
-      existingActive.statusHistory.push({
+      reusableVisit.assignedDoctorId = actor._id;
+      reusableVisit.status = VISIT_STATUSES.IN_CONSULTATION;
+      reusableVisit.statusHistory.push({
         status: VISIT_STATUSES.IN_CONSULTATION,
         changedBy: actor._id,
         changedAt: now,
-        note: 'Accepted into consultation from OPD patient history',
+        note: 'Accepted into consultation from OPD patient search/history',
       });
-      await existingActive.save();
-      await acknowledgeTransfersByVisit(existingActive._id, actor);
+      await reusableVisit.save();
+      await acknowledgeTransfersByVisit(reusableVisit._id, actor).catch(() => {});
 
       await recordAuditLog({
         actor,
         action: 'OPD_CONSULTATION_ACCEPTED_FROM_HISTORY',
         entityType: 'PatientVisit',
-        entityId: existingActive._id,
+        entityId: reusableVisit._id,
         metadata: {
           patientCode: patient.patientCode,
-          visitNumber: existingActive.visitNumber,
-          tokenNumber: existingActive.tokenNumber,
+          visitNumber: reusableVisit.visitNumber,
+          tokenNumber: reusableVisit.tokenNumber,
         },
         reqMeta,
       });
 
       emitEvent('queue:updated', {
         action: 'OPD_ACCEPTED',
-        visitId: existingActive._id.toString(),
+        visitId: reusableVisit._id.toString(),
       });
 
-      const populated = await PatientVisit.findById(existingActive._id)
+      const populated = await PatientVisit.findById(reusableVisit._id)
         .populate('patientId', 'patientCode fullName sex ageYears phone address')
         .populate('assignedDoctorId', 'username displayName')
         .lean();
@@ -644,7 +680,7 @@ export const startNewConsultationForPatient = async (patientId, payload = {}, ac
       };
     }
 
-    const populated = await PatientVisit.findById(existingActive._id)
+    const populated = await PatientVisit.findById(reusableVisit._id)
       .populate('patientId', 'patientCode fullName sex ageYears phone address')
       .populate('assignedDoctorId', 'username displayName')
       .lean();
@@ -1466,6 +1502,25 @@ export const createLabInvestigationRequest = async (payload, actor, reqMeta = {}
       );
 
       const isFree = totalAmount === 0;
+      const requestedLabMode = payload.recipientMode || '';
+      const hasSpecificLabRecipient =
+        ['SPECIFIC_USER', 'DEFAULT_ADMIN'].includes(requestedLabMode) &&
+        (payload.recipientUserId || requestedLabMode === 'DEFAULT_ADMIN');
+      let resolvedLabTarget = null;
+      if (hasSpecificLabRecipient || ['ALL_LAB', 'ALL_RADIOLOGY'].includes(requestedLabMode)) {
+        resolvedLabTarget = await resolveRoutingTargets({
+          mode: requestedLabMode,
+          targetUserId: payload.recipientUserId || null,
+          department:
+            requestedLabMode === 'ALL_RADIOLOGY'
+              ? 'RADIOLOGY'
+              : requestedLabMode === 'ALL_LAB'
+              ? 'LABORATORY'
+              : null,
+          visitId: visit._id,
+          workflow: 'OPD_TO_LAB',
+        });
+      }
       const [labRequest] = await LaboratoryRequest.create(
         [
           {
@@ -1474,6 +1529,9 @@ export const createLabInvestigationRequest = async (payload, actor, reqMeta = {}
             patientId: visit.patientId,
             consultationId: consultation?._id || null,
             orderedByDoctorId: actor._id,
+            originalSenderUserId: actor._id,
+            recipientMode: resolvedLabTarget?.mode || requestedLabMode || 'ALL_LAB',
+            assignedRecipientUserId: resolvedLabTarget?.toUserId || null,
             invoiceId: invoice._id,
             priority: payload.priority || 'ROUTINE',
             clinicalNotes: payload.clinicalNotes || '',
@@ -1561,10 +1619,19 @@ export const createLabInvestigationRequest = async (payload, actor, reqMeta = {}
     recordPatientTransfer({
       patientId: visit.patientId,
       visitId: visit._id,
+      requestId: String(output.labRequest._id),
       fromDepartment: 'OPD',
       toDepartment: targetDept,
-      toRole: ROLES.LABORATORY,
+      toRole:
+        output.labRequest.recipientMode === 'DEFAULT_ADMIN'
+          ? ROLES.SYSTEM_ADMIN
+          : ROLES.LABORATORY,
       fromUserId: actor._id,
+      toUserId: output.labRequest.assignedRecipientUserId || null,
+      originalSenderUserId: actor._id,
+      originalRequestingOpdId: actor._id,
+      recipientMode: output.labRequest.recipientMode || (allRadiology ? 'ALL_RADIOLOGY' : 'ALL_LAB'),
+      routingStatus: output.labRequest.assignedRecipientUserId ? 'SENT' : 'BROADCAST',
       reason: `${allRadiology ? 'Radiology' : 'Laboratory'} order ${output.labRequest.requestNumber}: ${output.items.map((it) => it.testNameSnapshotEn).join(', ')}`,
       workflowStatus: output.labRequest.paymentStatus === 'PAID' ? 'WAITING' : 'PENDING_PAYMENT',
       priority: visit.priority || 'NORMAL',
@@ -1615,7 +1682,11 @@ export const createLabInvestigationRequest = async (payload, actor, reqMeta = {}
       dedupeKey: `pending-pay:opd-lab:${output.invoice._id}`,
     }),
     dispatchNotification({
-      recipientRole: ROLES.LABORATORY,
+      recipientUserId: output.labRequest.assignedRecipientUserId || null,
+      recipientRole:
+        output.labRequest.recipientMode === 'DEFAULT_ADMIN'
+          ? ROLES.SYSTEM_ADMIN
+          : ROLES.LABORATORY,
       type: 'SYSTEM',
       titleEn: `New Investigation Request: ${output.labRequest.requestNumber}`,
       titleAm: `አዲስ የላቦራቶሪ/ራዲዮሎጂ ትዕዛዝ: ${output.labRequest.requestNumber}`,
@@ -2288,6 +2359,16 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
         { session }
       );
 
+      let resolvedUsTarget = null;
+      if (payload.recipientMode) {
+        resolvedUsTarget = await resolveRoutingTargets({
+          mode: payload.recipientMode,
+          targetUserId: payload.recipientUserId || null,
+          department: 'RADIOLOGY',
+          visitId: visit._id,
+          workflow: 'OPD_TO_RADIOLOGY',
+        });
+      }
       const [usRequest] = await UltrasoundRequest.create(
         [
           {
@@ -2296,6 +2377,9 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
             visitId: visit._id,
             consultationId: consultation?._id || null,
             requestedBy: actor._id,
+            originalSenderUserId: actor._id,
+            recipientMode: resolvedUsTarget?.mode || payload.recipientMode || 'DEFAULT_ADMIN',
+            assignedRecipientUserId: resolvedUsTarget?.toUserId || null,
             examinationType: trimmedExamType,
             clinicalIndication: payload.clinicalIndication || '',
             priority: payload.priority || 'ROUTINE',
@@ -2799,6 +2883,14 @@ export const createPrescription = async (payload, actor, reqMeta = {}) => {
         );
       }
 
+      const activeAdmissionForRx = await Admission.findOne({
+        patientId: visit.patientId,
+        admissionStatus: { $in: ['ADMITTED', 'PAYMENT_PENDING', 'PAID'] },
+      })
+        .select('_id')
+        .session(session)
+        .lean();
+
       const [prescription] = await Prescription.create(
         [
           {
@@ -2806,6 +2898,7 @@ export const createPrescription = async (payload, actor, reqMeta = {}) => {
             visitId: visit._id,
             patientId: visit.patientId,
             consultationId: consultation?._id || null,
+            admissionId: activeAdmissionForRx?._id || null,
             doctorId: actor._id,
             sourceType: 'DIGITAL',
             prescriptionMethod,
@@ -2840,9 +2933,16 @@ export const createPrescription = async (payload, actor, reqMeta = {}) => {
       );
 
       if (prescriptionMethod === 'CLINIC_PHARMACY' && totalAmount > 0) {
-        visit.status = VISIT_STATUSES.PHARMACY_PAYMENT_PENDING;
+        // Keep ADMITTED / ADMISSION_PAYMENT_PENDING inpatient visits active while allowing pharmacy dispensing!
+        const isInpatientVisit = [
+          VISIT_STATUSES.ADMITTED,
+          VISIT_STATUSES.ADMISSION_PAYMENT_PENDING,
+        ].includes(visit.status);
+        if (!isInpatientVisit) {
+          visit.status = VISIT_STATUSES.PHARMACY_PAYMENT_PENDING;
+        }
         visit.statusHistory.push({
-          status: VISIT_STATUSES.PHARMACY_PAYMENT_PENDING,
+          status: visit.status,
           changedBy: actor._id,
           changedAt: new Date(),
           note: `Clinic Pharmacy prescription issued (${prescriptionNumber})`,
@@ -3060,13 +3160,29 @@ export const returnPatientToReceptionForPayment = async (visitId, payload = {}, 
 
   emitEvent('queue:updated', { action: 'OPD_RETURN_FOR_PAYMENT', visitId: visit._id.toString() });
 
+  const returnRouting = payload.recipientMode
+    ? await resolveRoutingTargets({
+        mode: payload.recipientMode,
+        targetUserId: payload.recipientUserId || null,
+        department: 'RECEPTION',
+        visitId: visit._id,
+        workflow: 'OPD_TO_RECEPTION',
+      })
+    : null;
+
   await recordPatientTransfer({
     patientId: visit.patientId,
     visitId: visit._id,
     fromDepartment: 'OPD',
-    toDepartment: 'RECEPTION',
-    toRole: ROLES.RECEPTIONIST,
+    toDepartment: returnRouting?.toDepartment || 'RECEPTION',
+    toRole: returnRouting?.toRole || ROLES.RECEPTIONIST,
     fromUserId: actor._id,
+    toUserId: returnRouting?.toUserId || null,
+    originalSenderUserId: returnRouting?.originalSenderUserId || visit.originalSenderUserId || visit.registeredBy || null,
+    originalRequestingOpdId: actor._id,
+    recipientMode: returnRouting?.mode || 'ALL_RECEPTION',
+    routingStatus: returnRouting?.routingStatus || 'SENT',
+    returnedAt: returnRouting?.routingStatus === 'RETURNED' ? new Date() : null,
     reason: `Returned from OPD: ${reason}${amountDue > 0 ? ` (${amountDue.toFixed(2)} ETB)` : ''}`,
     workflowStatus: 'PENDING_PAYMENT',
     priority: visit.priority || 'NORMAL',
@@ -3088,7 +3204,8 @@ export const returnPatientToReceptionForPayment = async (visitId, payload = {}, 
   });
 
   const notification = await dispatchNotification({
-    recipientRole: ROLES.RECEPTIONIST,
+    recipientUserId: returnRouting?.toUserId || null,
+    recipientRole: returnRouting?.toRole || ROLES.RECEPTIONIST,
     type: 'PAYMENT',
     severity: 'WARNING',
     titleEn: `⚠ Pending Payment – Patient Returned (OPD)`,
@@ -3120,6 +3237,235 @@ export const getVisitPrescriptionDraft = async (visitId) => {
     .sort({ updatedAt: -1 })
     .lean();
   return draft;
+};
+
+/* -------------------------------------------------------------------------- */
+/* WORKSPACE AUTOSAVE DRAFTS (ALL OPD CONSULTATION TABS — NON-FINALIZING)     */
+/* -------------------------------------------------------------------------- */
+
+const MAX_DRAFT_SECTION_BYTES = 350000;
+
+const sanitizeDraftSectionPayload = (section, data) => {
+  if (data === null || data === undefined) return null;
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new ApiError(400, 'INVALID_DRAFT_PAYLOAD', `Draft section "${section}" must be an object.`);
+  }
+  const serialized = JSON.stringify(data);
+  if (serialized.length > MAX_DRAFT_SECTION_BYTES) {
+    throw new ApiError(
+      413,
+      'DRAFT_PAYLOAD_TOO_LARGE',
+      `Draft section "${section}" exceeds the maximum allowed size.`
+    );
+  }
+  return JSON.parse(serialized);
+};
+
+export const getConsultationWorkspaceDraft = async (visitId, actor) => {
+  const visit = await PatientVisit.findById(visitId).select('_id patientId').lean();
+  if (!visit) {
+    throw new ApiError(404, 'VISIT_NOT_FOUND', 'Visit record not found.');
+  }
+
+  const draft = await ConsultationDraft.findOne({
+    visitId: visit._id,
+    doctorId: actor._id,
+  }).lean();
+
+  if (!draft) return null;
+
+  return {
+    ...draft,
+    patientId: String(draft.patientId),
+    visitId: String(draft.visitId),
+    doctorId: String(draft.doctorId),
+  };
+};
+
+export const saveConsultationWorkspaceDraft = async (visitId, payload, actor) => {
+  const visit = await PatientVisit.findById(visitId).select('_id patientId').lean();
+  if (!visit) {
+    throw new ApiError(404, 'VISIT_NOT_FOUND', 'Visit record not found.');
+  }
+  if (payload.patientId && String(payload.patientId) !== String(visit.patientId)) {
+    throw new ApiError(
+      400,
+      'VISIT_PATIENT_MISMATCH',
+      'Draft patient ID does not match the active visit.'
+    );
+  }
+
+  // Normalize single-section and multi-section updates into one unified map
+  const incomingSections = {};
+  const incomingSeqs = {};
+  if (payload.section && payload.data !== undefined) {
+    incomingSections[payload.section] = payload.data;
+    if (Number.isFinite(Number(payload.clientSeq))) {
+      incomingSeqs[payload.section] = Number(payload.clientSeq);
+    }
+  }
+  if (payload.sections && typeof payload.sections === 'object') {
+    for (const [sec, data] of Object.entries(payload.sections)) {
+      if (DRAFT_SECTIONS.includes(sec)) {
+        incomingSections[sec] = data;
+      }
+    }
+  }
+  if (payload.clientSeqs && typeof payload.clientSeqs === 'object') {
+    for (const [sec, seq] of Object.entries(payload.clientSeqs)) {
+      if (DRAFT_SECTIONS.includes(sec) && Number.isFinite(Number(seq))) {
+        incomingSeqs[sec] = Number(seq);
+      }
+    }
+  }
+
+  const now = new Date();
+  const filter = { visitId: visit._id, doctorId: actor._id };
+
+  // Retry loop safely handles concurrent upsert race (duplicate key 11000) without creating duplicates
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const existing = await ConsultationDraft.findOne(filter).lean();
+    const existingSeqs = existing?.sectionSeq || {};
+
+    const setOps = {
+      patientId: visit.patientId,
+      lastSavedAt: now,
+    };
+    if (!existing) {
+      setOps.sectionUpdatedAt = {};
+      setOps.sectionSeq = {};
+      setOps.vitals = null;
+      setOps.consultation = null;
+      setOps.ultrasound = null;
+      setOps.investigations = null;
+      setOps.prescription = null;
+      setOps.admission = null;
+      setOps.allergy = null;
+      setOps.consultationId = payload.consultationId || null;
+      setOps.activeTab = payload.activeTab !== undefined ? String(payload.activeTab || '').slice(0, 40) : '';
+      setOps.lastSavedSection = '';
+    } else {
+      if (payload.consultationId !== undefined) {
+        setOps.consultationId = payload.consultationId || null;
+      }
+      if (payload.activeTab !== undefined) {
+        setOps.activeTab = String(payload.activeTab || '').slice(0, 40);
+      }
+    }
+
+    const appliedSections = [];
+    const ignoredSections = [];
+
+    for (const [sec, rawData] of Object.entries(incomingSections)) {
+      if (!DRAFT_SECTIONS.includes(sec)) continue;
+      const incomingSeq = incomingSeqs[sec];
+      const currentSeq = Number(existingSeqs[sec] || 0);
+
+      // Guard against out-of-order stale requests overwriting newer edits
+      if (incomingSeq !== undefined && currentSeq > 0 && incomingSeq < currentSeq) {
+        ignoredSections.push(sec);
+        continue;
+      }
+
+      const cleaned = sanitizeDraftSectionPayload(sec, rawData);
+      const nextSeq = incomingSeq !== undefined ? incomingSeq : currentSeq + 1;
+      setOps[sec] = cleaned;
+      if (!existing) {
+        setOps.sectionUpdatedAt[sec] = cleaned === null ? null : now;
+        setOps.sectionSeq[sec] = nextSeq;
+      } else {
+        setOps[`sectionUpdatedAt.${sec}`] = cleaned === null ? null : now;
+        setOps[`sectionSeq.${sec}`] = nextSeq;
+      }
+      appliedSections.push(sec);
+    }
+
+    if (appliedSections.length > 0) {
+      setOps.lastSavedSection = appliedSections[appliedSections.length - 1];
+    }
+
+    // If every incoming section was stale, return the current server state cleanly without downgrading it
+    if (existing && appliedSections.length === 0 && payload.activeTab === undefined) {
+      return {
+        draft: {
+          ...existing,
+          patientId: String(existing.patientId),
+          visitId: String(existing.visitId),
+          doctorId: String(existing.doctorId),
+        },
+        appliedSections,
+        ignoredSections,
+        stale: ignoredSections.length > 0,
+      };
+    }
+
+    try {
+      const updated = await ConsultationDraft.findOneAndUpdate(
+        filter,
+        {
+          $set: setOps,
+          $setOnInsert: {
+            visitId: visit._id,
+            doctorId: actor._id,
+          },
+          $inc: { version: 1 },
+        },
+        {
+          new: true,
+          upsert: true,
+          setDefaultsOnInsert: false,
+          lean: true,
+        }
+      );
+
+      return {
+        draft: {
+          ...updated,
+          patientId: String(updated.patientId),
+          visitId: String(updated.visitId),
+          doctorId: String(updated.doctorId),
+        },
+        appliedSections,
+        ignoredSections,
+        stale: false,
+      };
+    } catch (err) {
+      if (err?.code === 11000 && attempt < 2) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw new ApiError(409, 'DRAFT_CONFLICT', 'Concurrent draft update conflict. Please retry.');
+};
+
+export const clearConsultationWorkspaceDraftSection = async (visitId, section, actor) => {
+  if (!DRAFT_SECTIONS.includes(section)) {
+    throw new ApiError(400, 'INVALID_DRAFT_SECTION', `Unknown draft section "${section}".`);
+  }
+
+  const now = new Date();
+  const updated = await ConsultationDraft.findOneAndUpdate(
+    { visitId, doctorId: actor._id },
+    {
+      $set: {
+        [section]: null,
+        [`sectionUpdatedAt.${section}`]: null,
+        lastSavedAt: now,
+      },
+      $inc: { version: 1 },
+    },
+    { new: true, lean: true }
+  );
+
+  if (!updated) return null;
+  return {
+    ...updated,
+    patientId: String(updated.patientId),
+    visitId: String(updated.visitId),
+    doctorId: String(updated.doctorId),
+  };
 };
 
 export const savePrescriptionDraft = async (payload, actor, reqMeta = {}) => {
@@ -3668,6 +4014,7 @@ export const getUltrasoundClinicMeta = async () => {
       : DEFAULT_ULTRASOUND_EXAM_TYPES;
   return {
     types,
+    standardTemplates: ETU_ULTRASOUND_TEMPLATES,
     clinicInfo: {
       clinicNameEn: settings.clinicNameEn || 'Bethzatha Medium Clinic',
       clinicNameAm: settings.clinicNameAm || 'ቤተዛታ መካከለኛ ክሊኒክ',
@@ -3687,21 +4034,35 @@ const isUntouchedUltrasoundPlaceholder = (val) =>
 
 const compileStructuredFindingsSummary = (structuredFindings = [], additionalFindings = '') => {
   const cleanExtra = String(additionalFindings || '').trim();
-  if (cleanExtra) return cleanExtra;
+  if (cleanExtra) return cleanExtra.slice(0, 20000);
   const filled = (structuredFindings || [])
     .filter((s) => s.value && String(s.value).trim())
     .map((s) => `${s.title}: ${String(s.value).trim()}`);
-  return filled.join('\n').slice(0, 5000);
+  return filled.join('\n').slice(0, 20000);
 };
 
 const assertUltrasoundFinalizable = ({
+  reportMode = 'STANDARD_TEMPLATE',
   structuredFindings = [],
   measurements = [],
   findings = '',
+  richReportHtml = '',
   impression = '',
   clinicalIndication = '',
   technique = '',
 }) => {
+  if (reportMode === 'WORD_EDITOR') {
+    const plainRich = extractPlainTextFromHtml(richReportHtml);
+    if (plainRich.length < 5 && !String(findings || '').trim() && !String(impression || '').trim()) {
+      throw new ApiError(
+        400,
+        'ULTRASOUND_INCOMPLETE',
+        'Enter or paste ultrasound report content before finalizing the report.'
+      );
+    }
+    return;
+  }
+
   if (isUntouchedUltrasoundPlaceholder(clinicalIndication) || isUntouchedUltrasoundPlaceholder(technique)) {
     throw new ApiError(
       400,
@@ -3710,37 +4071,39 @@ const assertUltrasoundFinalizable = ({
     );
   }
 
-  for (const sec of structuredFindings || []) {
-    if (isUntouchedUltrasoundPlaceholder(sec.value)) {
-      throw new ApiError(
-        400,
-        'ULTRASOUND_PLACEHOLDER_UNEDITED',
-        `Replace placeholder text in "${sec.title}" before finalizing.`
-      );
+  if (reportMode === 'STRUCTURED_TEMPLATE' || (structuredFindings || []).length > 0 || (measurements || []).length > 0) {
+    for (const sec of structuredFindings || []) {
+      if (isUntouchedUltrasoundPlaceholder(sec.value)) {
+        throw new ApiError(
+          400,
+          'ULTRASOUND_PLACEHOLDER_UNEDITED',
+          `Replace placeholder text in "${sec.title}" before finalizing.`
+        );
+      }
+      if (sec.required && !String(sec.value || '').trim()) {
+        throw new ApiError(
+          400,
+          'ULTRASOUND_SECTION_REQUIRED',
+          `Required ultrasound section "${sec.title}" must be completed before finalizing.`
+        );
+      }
     }
-    if (sec.required && !String(sec.value || '').trim()) {
-      throw new ApiError(
-        400,
-        'ULTRASOUND_SECTION_REQUIRED',
-        `Required ultrasound section "${sec.title}" must be completed before finalizing.`
-      );
-    }
-  }
 
-  for (const m of measurements || []) {
-    if (isUntouchedUltrasoundPlaceholder(m.value)) {
-      throw new ApiError(
-        400,
-        'ULTRASOUND_PLACEHOLDER_UNEDITED',
-        `Replace placeholder text in measurement "${m.label}".`
-      );
-    }
-    if (m.required && !String(m.value || '').trim()) {
-      throw new ApiError(
-        400,
-        'ULTRASOUND_MEASUREMENT_REQUIRED',
-        `Required ultrasound measurement "${m.label}" must be entered before finalizing.`
-      );
+    for (const m of measurements || []) {
+      if (isUntouchedUltrasoundPlaceholder(m.value)) {
+        throw new ApiError(
+          400,
+          'ULTRASOUND_PLACEHOLDER_UNEDITED',
+          `Replace placeholder text in measurement "${m.label}".`
+        );
+      }
+      if (m.required && !String(m.value || '').trim()) {
+        throw new ApiError(
+          400,
+          'ULTRASOUND_MEASUREMENT_REQUIRED',
+          `Required ultrasound measurement "${m.label}" must be entered before finalizing.`
+        );
+      }
     }
   }
 
@@ -3860,14 +4223,27 @@ export const createUltrasoundReport = async (payload, actor, reqMeta = {}) => {
   const reportNumber = `US-${compactDate}-${String(seq).padStart(4, '0')}`;
   const isFinal = payload.reportStatus === 'FINALIZED';
 
+  const sanitizedRichHtml = sanitizeReportHtml(payload.richReportHtml || '');
+  const resolvedMode =
+    payload.reportMode ||
+    ((payload.structuredFindings || []).length > 0 || (payload.measurements || []).length > 0
+      ? 'STRUCTURED_TEMPLATE'
+      : sanitizedRichHtml
+        ? 'WORD_EDITOR'
+        : 'STANDARD_TEMPLATE');
+
   if (isFinal) {
-    assertUltrasoundFinalizable(payload);
+    assertUltrasoundFinalizable({
+      ...payload,
+      reportMode: resolvedMode,
+      richReportHtml: sanitizedRichHtml,
+    });
   }
 
-  const compiledFindings = compileStructuredFindingsSummary(
-    payload.structuredFindings,
-    payload.findings
-  );
+  const compiledFindings =
+    resolvedMode === 'WORD_EDITOR'
+      ? (extractPlainTextFromHtml(sanitizedRichHtml) || payload.findings?.trim() || '').slice(0, 20000)
+      : compileStructuredFindingsSummary(payload.structuredFindings, payload.findings);
 
   const report = await UltrasoundReport.create({
     reportNumber,
@@ -3879,14 +4255,20 @@ export const createUltrasoundReport = async (payload, actor, reqMeta = {}) => {
     ultrasoundRequestId: linkedUsReq?._id || null,
     templateNameSnapshot: payload.templateNameSnapshot || '',
     templateVersionSnapshot: payload.templateVersionSnapshot || null,
+    reportMode: resolvedMode,
+    standardTemplateKey: payload.standardTemplateKey || '',
+    standardTemplateCategory: payload.standardTemplateCategory || '',
     reportTitle: payload.reportTitle || '',
     examinationType: payload.examinationType.trim(),
     examinationDate: payload.examinationDate ? new Date(payload.examinationDate) : new Date(),
     clinicalIndication: payload.clinicalIndication || '',
     technique: payload.technique || '',
+    comparison: payload.comparison || '',
     structuredFindings: payload.structuredFindings || [],
     measurements: payload.measurements || [],
     findings: compiledFindings,
+    richReportHtml: sanitizedRichHtml,
+    clinicianReviewedTemplate: Boolean(payload.clinicianReviewedTemplate),
     impression: payload.impression || '',
     recommendations: payload.recommendations || '',
     attachments: payload.attachments || [],
@@ -3952,10 +4334,13 @@ export const updateUltrasoundReport = async (reportId, payload, actor, reqMeta =
     );
   }
 
+  const nextMode = payload.reportMode !== undefined ? payload.reportMode : (report.reportMode || 'STANDARD_TEMPLATE');
   const nextStructured =
     payload.structuredFindings !== undefined ? payload.structuredFindings : report.structuredFindings;
   const nextMeasurements =
     payload.measurements !== undefined ? payload.measurements : report.measurements;
+  const nextRichHtml =
+    payload.richReportHtml !== undefined ? sanitizeReportHtml(payload.richReportHtml) : report.richReportHtml || '';
   const nextFindings = payload.findings !== undefined ? payload.findings : report.findings;
   const nextImpression = payload.impression !== undefined ? payload.impression : report.impression;
   const nextIndication =
@@ -3965,9 +4350,11 @@ export const updateUltrasoundReport = async (reportId, payload, actor, reqMeta =
 
   if (isFinalizing) {
     assertUltrasoundFinalizable({
+      reportMode: nextMode,
       structuredFindings: nextStructured,
       measurements: nextMeasurements,
       findings: nextFindings,
+      richReportHtml: nextRichHtml,
       impression: nextImpression,
       clinicalIndication: nextIndication,
       technique: nextTechnique,
@@ -3977,6 +4364,9 @@ export const updateUltrasoundReport = async (reportId, payload, actor, reqMeta =
   if (payload.templateId !== undefined) report.templateId = payload.templateId || null;
   if (payload.templateNameSnapshot !== undefined) report.templateNameSnapshot = payload.templateNameSnapshot;
   if (payload.templateVersionSnapshot !== undefined) report.templateVersionSnapshot = payload.templateVersionSnapshot;
+  if (payload.reportMode !== undefined) report.reportMode = payload.reportMode;
+  if (payload.standardTemplateKey !== undefined) report.standardTemplateKey = payload.standardTemplateKey;
+  if (payload.standardTemplateCategory !== undefined) report.standardTemplateCategory = payload.standardTemplateCategory;
   if (payload.reportTitle !== undefined) report.reportTitle = payload.reportTitle;
   if (payload.examinationType !== undefined) report.examinationType = payload.examinationType.trim();
   if (payload.examinationDate !== undefined && payload.examinationDate) {
@@ -3984,10 +4374,22 @@ export const updateUltrasoundReport = async (reportId, payload, actor, reqMeta =
   }
   if (payload.clinicalIndication !== undefined) report.clinicalIndication = payload.clinicalIndication;
   if (payload.technique !== undefined) report.technique = payload.technique;
+  if (payload.comparison !== undefined) report.comparison = payload.comparison;
   if (payload.structuredFindings !== undefined) report.structuredFindings = payload.structuredFindings;
   if (payload.measurements !== undefined) report.measurements = payload.measurements;
-  if (payload.findings !== undefined || payload.structuredFindings !== undefined) {
-    report.findings = compileStructuredFindingsSummary(nextStructured, payload.findings ?? report.findings);
+  if (payload.richReportHtml !== undefined) report.richReportHtml = nextRichHtml;
+  if (payload.clinicianReviewedTemplate !== undefined) {
+    report.clinicianReviewedTemplate = Boolean(payload.clinicianReviewedTemplate);
+  }
+  if (
+    payload.findings !== undefined ||
+    payload.structuredFindings !== undefined ||
+    payload.richReportHtml !== undefined
+  ) {
+    report.findings =
+      nextMode === 'WORD_EDITOR'
+        ? (extractPlainTextFromHtml(nextRichHtml) || String(payload.findings || '').trim()).slice(0, 20000)
+        : compileStructuredFindingsSummary(nextStructured, payload.findings ?? report.findings);
   }
   if (payload.impression !== undefined) report.impression = payload.impression;
   if (payload.recommendations !== undefined) report.recommendations = payload.recommendations;
@@ -4063,10 +4465,13 @@ export const amendUltrasoundReport = async (reportId, payload, actor, reqMeta = 
     );
   }
 
+  const nextMode = payload.reportMode !== undefined ? payload.reportMode : (report.reportMode || 'STANDARD_TEMPLATE');
   const nextStructured =
     payload.structuredFindings !== undefined ? payload.structuredFindings : report.structuredFindings;
   const nextMeasurements =
     payload.measurements !== undefined ? payload.measurements : report.measurements;
+  const nextRichHtml =
+    payload.richReportHtml !== undefined ? sanitizeReportHtml(payload.richReportHtml) : report.richReportHtml || '';
   const nextFindings = payload.findings !== undefined ? payload.findings : report.findings;
   const nextImpression = payload.impression !== undefined ? payload.impression : report.impression;
   const nextIndication =
@@ -4074,9 +4479,11 @@ export const amendUltrasoundReport = async (reportId, payload, actor, reqMeta = 
   const nextTechnique = payload.technique !== undefined ? payload.technique : report.technique;
 
   assertUltrasoundFinalizable({
+    reportMode: nextMode,
     structuredFindings: nextStructured,
     measurements: nextMeasurements,
     findings: nextFindings,
+    richReportHtml: nextRichHtml,
     impression: nextImpression,
     clinicalIndication: nextIndication,
     technique: nextTechnique,
@@ -4088,24 +4495,37 @@ export const amendUltrasoundReport = async (reportId, payload, actor, reqMeta = 
     amendedAt: new Date(),
     reason: payload.reason,
     previousExaminationType: report.examinationType,
+    previousReportMode: report.reportMode || 'STANDARD_TEMPLATE',
     previousReportTitle: report.reportTitle || '',
     previousClinicalIndication: report.clinicalIndication,
     previousTechnique: report.technique || '',
+    previousComparison: report.comparison || '',
     previousStructuredFindings: report.structuredFindings || [],
     previousMeasurements: report.measurements || [],
     previousFindings: report.findings,
+    previousRichReportHtml: report.richReportHtml || '',
     previousImpression: report.impression,
     previousRecommendations: report.recommendations,
   });
 
+  if (payload.reportMode !== undefined) report.reportMode = payload.reportMode;
   if (payload.reportTitle !== undefined) report.reportTitle = payload.reportTitle;
   if (payload.examinationType !== undefined) report.examinationType = payload.examinationType.trim();
   if (payload.clinicalIndication !== undefined) report.clinicalIndication = payload.clinicalIndication;
   if (payload.technique !== undefined) report.technique = payload.technique;
+  if (payload.comparison !== undefined) report.comparison = payload.comparison;
   if (payload.structuredFindings !== undefined) report.structuredFindings = payload.structuredFindings;
   if (payload.measurements !== undefined) report.measurements = payload.measurements;
-  if (payload.findings !== undefined || payload.structuredFindings !== undefined) {
-    report.findings = compileStructuredFindingsSummary(nextStructured, payload.findings ?? report.findings);
+  if (payload.richReportHtml !== undefined) report.richReportHtml = nextRichHtml;
+  if (
+    payload.findings !== undefined ||
+    payload.structuredFindings !== undefined ||
+    payload.richReportHtml !== undefined
+  ) {
+    report.findings =
+      nextMode === 'WORD_EDITOR'
+        ? (extractPlainTextFromHtml(nextRichHtml) || String(payload.findings || '').trim()).slice(0, 20000)
+        : compileStructuredFindingsSummary(nextStructured, payload.findings ?? report.findings);
   }
   if (payload.impression !== undefined) report.impression = payload.impression;
   if (payload.recommendations !== undefined) report.recommendations = payload.recommendations;
@@ -4207,7 +4627,7 @@ export const generateUltrasoundPdfBuffer = async (reportId) => {
       { columns: 2, bg: CLINIC_PDF_COLORS.softBlue }
     );
 
-    if (report.clinicalIndication || report.technique) {
+    if (report.clinicalIndication || report.technique || report.comparison) {
       drawPdfSectionHeading(doc, 'Study Details', { accent: CLINIC_PDF_COLORS.teal, compact: true });
       if (report.clinicalIndication) {
         ensurePdfSpace(doc, 26);
@@ -4233,44 +4653,130 @@ export const generateUltrasoundPdfBuffer = async (reportId) => {
           .text(String(report.technique).trim());
         doc.moveDown(0.25);
       }
+      if (report.comparison) {
+        ensurePdfSpace(doc, 26);
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(8.5)
+          .fillColor(CLINIC_PDF_COLORS.navy)
+          .text('Comparison: ', left, doc.y, { continued: true, width: usableW })
+          .font('Helvetica')
+          .fillColor(CLINIC_PDF_COLORS.textSecondary)
+          .text(String(report.comparison).trim());
+        doc.moveDown(0.25);
+      }
       doc.moveDown(0.35);
     }
 
-    drawPdfSectionHeading(doc, 'Sonographic Findings', { accent: CLINIC_PDF_COLORS.navy, compact: true });
-    const structured = Array.isArray(report.structuredFindings) ? report.structuredFindings : [];
-    const filledSections = structured.filter((s) => s.value && String(s.value).trim());
-    if (filledSections.length > 0) {
-      filledSections.forEach((sec) => {
-        const textVal = String(sec.value).trim();
-        doc.font('Helvetica').fontSize(8.8);
-        const h = doc.heightOfString(textVal, { width: usableW - 18 });
-        ensurePdfSpace(doc, h + 28);
-        doc
-          .font('Helvetica-Bold')
-          .fontSize(8.8)
-          .fillColor(CLINIC_PDF_COLORS.tealDark)
-          .text(sec.title, left + 4, doc.y, { width: usableW - 8 });
-        doc
-          .font('Helvetica')
-          .fontSize(8.6)
-          .fillColor(CLINIC_PDF_COLORS.text)
-          .text(textVal, left + 12, doc.y + 1, { width: usableW - 18 });
-        doc.moveDown(0.38);
+    const isWordMode = report.reportMode === 'WORD_EDITOR' && report.richReportHtml && String(report.richReportHtml).trim();
+    if (isWordMode) {
+      drawPdfSectionHeading(doc, 'Ultrasound Report Document', { accent: CLINIC_PDF_COLORS.navy, compact: true });
+      const blocks = parseHtmlToPdfBlocks(report.richReportHtml);
+      blocks.forEach((blk) => {
+        if (blk.type === 'heading') {
+          ensurePdfSpace(doc, 24);
+          doc
+            .font('Helvetica-Bold')
+            .fontSize(blk.level <= 2 ? 10 : 9.2)
+            .fillColor(CLINIC_PDF_COLORS.tealDark)
+            .text(blk.text, left + 4, doc.y, { width: usableW - 8 });
+          doc.moveDown(0.25);
+        } else if (blk.type === 'subheading') {
+          ensurePdfSpace(doc, 20);
+          doc
+            .font('Helvetica-Bold')
+            .fontSize(8.8)
+            .fillColor(CLINIC_PDF_COLORS.navy)
+            .text(blk.text, left + 4, doc.y, { width: usableW - 8 });
+          doc.moveDown(0.2);
+        } else if (blk.type === 'bullet') {
+          ensurePdfSpace(doc, 18);
+          doc
+            .font('Helvetica')
+            .fontSize(8.7)
+            .fillColor(CLINIC_PDF_COLORS.text)
+            .text(`•  ${blk.text}`, left + 12, doc.y, { width: usableW - 18 });
+          doc.moveDown(0.2);
+        } else {
+          const h = doc.font('Helvetica').fontSize(8.7).heightOfString(blk.text, { width: usableW - 8 });
+          ensurePdfSpace(doc, Math.min(h + 14, 120));
+          doc
+            .font('Helvetica')
+            .fontSize(8.7)
+            .fillColor(CLINIC_PDF_COLORS.text)
+            .text(blk.text, left + 4, doc.y, { width: usableW - 8 });
+          doc.moveDown(0.3);
+        }
       });
-    }
-    if (report.findings && filledSections.length === 0) {
-      doc.font('Helvetica').fontSize(8.8).fillColor(CLINIC_PDF_COLORS.text).text(String(report.findings).trim(), left + 4, doc.y, { width: usableW - 8 });
-      doc.moveDown(0.45);
-    } else if (report.findings && filledSections.length > 0) {
-      const compiled = filledSections.map((s) => `${s.title}: ${String(s.value).trim()}`).join('\n');
-      if (String(report.findings).trim() !== compiled.trim()) {
-        doc.font('Helvetica-Bold').fontSize(8.8).fillColor(CLINIC_PDF_COLORS.tealDark).text('Additional Notes', left + 4, doc.y);
-        doc.font('Helvetica').fontSize(8.6).fillColor(CLINIC_PDF_COLORS.text).text(String(report.findings).trim(), left + 12, doc.y + 1, { width: usableW - 18 });
-        doc.moveDown(0.4);
+      doc.moveDown(0.35);
+    } else {
+      drawPdfSectionHeading(doc, 'Sonographic Findings', { accent: CLINIC_PDF_COLORS.navy, compact: true });
+      const structured = Array.isArray(report.structuredFindings) ? report.structuredFindings : [];
+      const filledSections = structured.filter((s) => s.value && String(s.value).trim());
+      if (filledSections.length > 0 && report.reportMode === 'STRUCTURED_TEMPLATE') {
+        filledSections.forEach((sec) => {
+          const textVal = String(sec.value).trim();
+          doc.font('Helvetica').fontSize(8.8);
+          const h = doc.heightOfString(textVal, { width: usableW - 18 });
+          ensurePdfSpace(doc, h + 28);
+          doc
+            .font('Helvetica-Bold')
+            .fontSize(8.8)
+            .fillColor(CLINIC_PDF_COLORS.tealDark)
+            .text(sec.title, left + 4, doc.y, { width: usableW - 8 });
+          doc
+            .font('Helvetica')
+            .fontSize(8.6)
+            .fillColor(CLINIC_PDF_COLORS.text)
+            .text(textVal, left + 12, doc.y + 1, { width: usableW - 18 });
+          doc.moveDown(0.38);
+        });
       }
-    } else if (filledSections.length === 0) {
-      doc.font('Helvetica-Oblique').fontSize(8.6).fillColor(CLINIC_PDF_COLORS.muted).text('No sonographic findings recorded.', left + 4, doc.y);
-      doc.moveDown(0.45);
+      if (report.findings && (filledSections.length === 0 || report.reportMode !== 'STRUCTURED_TEMPLATE')) {
+        const paragraphs = String(report.findings).trim().split(/\n{2,}/);
+        paragraphs.forEach((para) => {
+          const lines = para.split('\n');
+          const firstLine = lines[0]?.trim() || '';
+          const isAnatomicalHeading = /^[A-Z0-9\s&/()\-]+:$/.test(firstLine);
+          if (isAnatomicalHeading) {
+            const bodyText = lines.slice(1).join('\n').trim();
+            const estH = bodyText ? doc.font('Helvetica').fontSize(8.6).heightOfString(bodyText, { width: usableW - 16 }) : 12;
+            ensurePdfSpace(doc, Math.min(estH + 26, 130));
+            doc
+              .font('Helvetica-Bold')
+              .fontSize(8.8)
+              .fillColor(CLINIC_PDF_COLORS.tealDark)
+              .text(firstLine, left + 4, doc.y, { width: usableW - 8 });
+            if (bodyText) {
+              doc
+                .font('Helvetica')
+                .fontSize(8.6)
+                .fillColor(CLINIC_PDF_COLORS.text)
+                .text(bodyText, left + 10, doc.y + 1, { width: usableW - 16 });
+            }
+            doc.moveDown(0.38);
+          } else {
+            const estH = doc.font('Helvetica').fontSize(8.7).heightOfString(para.trim(), { width: usableW - 8 });
+            ensurePdfSpace(doc, Math.min(estH + 16, 130));
+            doc
+              .font('Helvetica')
+              .fontSize(8.7)
+              .fillColor(CLINIC_PDF_COLORS.text)
+              .text(para.trim(), left + 4, doc.y, { width: usableW - 8 });
+            doc.moveDown(0.35);
+          }
+        });
+      } else if (report.findings && filledSections.length > 0 && report.reportMode === 'STRUCTURED_TEMPLATE') {
+        const compiled = filledSections.map((s) => `${s.title}: ${String(s.value).trim()}`).join('\n');
+        if (String(report.findings).trim() !== compiled.trim()) {
+          doc.font('Helvetica-Bold').fontSize(8.8).fillColor(CLINIC_PDF_COLORS.tealDark).text('Additional Notes', left + 4, doc.y);
+          doc.font('Helvetica').fontSize(8.6).fillColor(CLINIC_PDF_COLORS.text).text(String(report.findings).trim(), left + 12, doc.y + 1, { width: usableW - 18 });
+          doc.moveDown(0.4);
+        }
+      } else if (filledSections.length === 0) {
+        doc.font('Helvetica-Oblique').fontSize(8.6).fillColor(CLINIC_PDF_COLORS.muted).text('No sonographic findings recorded.', left + 4, doc.y);
+        doc.moveDown(0.45);
+      }
     }
 
     const meas = (Array.isArray(report.measurements) ? report.measurements : []).filter(
@@ -4296,25 +4802,27 @@ export const generateUltrasoundPdfBuffer = async (reportId) => {
       });
     }
 
-    // Highlighted Impression / Conclusion card
-    const impText = String(report.impression || 'Pending clinician impression.').trim();
-    doc.font('Helvetica-Bold').fontSize(9);
-    const impH = Math.max(30, Math.ceil(doc.heightOfString(impText, { width: usableW - 24 })) + 28);
-    ensurePdfSpace(doc, impH + 16);
-    const impY = doc.y;
-    doc.roundedRect(left, impY, usableW, impH, 5).fillAndStroke(CLINIC_PDF_COLORS.softTeal, CLINIC_PDF_COLORS.teal);
-    doc.rect(left, impY + 6, 4, impH - 12).fill(CLINIC_PDF_COLORS.teal);
-    doc
-      .font('Helvetica-Bold')
-      .fontSize(8.2)
-      .fillColor(CLINIC_PDF_COLORS.tealDark)
-      .text('IMPRESSION / CONCLUSION', left + 12, impY + 7, { width: usableW - 24 });
-    doc
-      .font('Helvetica-Bold')
-      .fontSize(9.2)
-      .fillColor(CLINIC_PDF_COLORS.navy)
-      .text(impText, left + 12, impY + 20, { width: usableW - 24 });
-    doc.y = impY + impH + 10;
+    // Highlighted Impression / Conclusion card (omit empty card in Word mode when Impression is inside rich body)
+    if (!isWordMode || (report.impression && String(report.impression).trim())) {
+      const impText = String(report.impression || 'Pending clinician impression.').trim();
+      doc.font('Helvetica-Bold').fontSize(9);
+      const impH = Math.max(30, Math.ceil(doc.heightOfString(impText, { width: usableW - 24 })) + 28);
+      ensurePdfSpace(doc, impH + 16);
+      const impY = doc.y;
+      doc.roundedRect(left, impY, usableW, impH, 5).fillAndStroke(CLINIC_PDF_COLORS.softTeal, CLINIC_PDF_COLORS.teal);
+      doc.rect(left, impY + 6, 4, impH - 12).fill(CLINIC_PDF_COLORS.teal);
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8.2)
+        .fillColor(CLINIC_PDF_COLORS.tealDark)
+        .text('IMPRESSION / CONCLUSION', left + 12, impY + 7, { width: usableW - 24 });
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(9.2)
+        .fillColor(CLINIC_PDF_COLORS.navy)
+        .text(impText, left + 12, impY + 20, { width: usableW - 24 });
+      doc.y = impY + impH + 10;
+    }
 
     if (report.recommendations && String(report.recommendations).trim()) {
       drawPdfSectionHeading(doc, 'Recommendations / Follow-Up', { accent: CLINIC_PDF_COLORS.emerald, compact: true });

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Plus, CheckCircle2, Wrench } from 'lucide-react';
+import { Plus, CheckCircle2, Wrench, Edit3, Search, Eye } from 'lucide-react';
 import {
   GlassPanel,
   GlassButton,
@@ -14,11 +15,29 @@ import { storeService } from '../../services/store.service';
 import { formatCalendarDate } from '../../utils/visitStatus';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
+import EditBatchModal from '../../components/admin/EditBatchModal';
+import BatchDetailsPanel from '../../components/admin/BatchDetailsPanel';
+
+const VALID_SUB_TABS = new Set(['PURCHASES', 'SUPPLIERS', 'BATCHES', 'LEDGER']);
 
 export default function SuppliersPurchasesPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { batchId: routeBatchId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [subTab, setSubTab] = useState('PURCHASES');
+  const selectedBatchId = routeBatchId || searchParams.get('batchId') || '';
+  const selectedMedicineId = searchParams.get('medicineId') || '';
+  const queryTab = String(searchParams.get('tab') || '').toUpperCase();
+
+  const [subTab, setSubTab] = useState(() => {
+    if (selectedBatchId) return 'BATCHES';
+    if (VALID_SUB_TABS.has(queryTab)) return queryTab;
+    return 'PURCHASES';
+  });
+  const [selectedBatchDetails, setSelectedBatchDetails] = useState(null);
+  const [selectedBatchLoading, setSelectedBatchLoading] = useState(Boolean(selectedBatchId));
+  const [selectedBatchError, setSelectedBatchError] = useState('');
   const [suppliers, setSuppliers] = useState([]);
   const [medicines, setMedicines] = useState([]);
   const [purchases, setPurchases] = useState([]);
@@ -42,6 +61,9 @@ export default function SuppliersPurchasesPage() {
 
   const [adjModalBatch, setAdjModalBatch] = useState(null);
   const [adjForm, setAdjForm] = useState({ transactionType: 'DAMAGED', quantityChange: '-1', reason: '', confirmWriteOff: false });
+  const [editBatchTarget, setEditBatchTarget] = useState(null);
+  const [batchSearch, setBatchSearch] = useState('');
+  const [batchExpiryFilter, setBatchExpiryFilter] = useState('ALL');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -68,6 +90,111 @@ export default function SuppliersPurchasesPage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Keep active subTab synchronized with deep-link URL params (?tab=BATCHES&batchId=...)
+  useEffect(() => {
+    if (selectedBatchId) {
+      setSubTab('BATCHES');
+    } else if (VALID_SUB_TABS.has(queryTab)) {
+      setSubTab(queryTab);
+    }
+  }, [selectedBatchId, queryTab]);
+
+  // Load exact selected batch & its stock history directly from backend (safe on refresh & direct URL)
+  const loadSelectedBatch = useCallback(async () => {
+    if (!selectedBatchId) {
+      setSelectedBatchDetails(null);
+      setSelectedBatchError('');
+      setSelectedBatchLoading(false);
+      return;
+    }
+    setSelectedBatchLoading(true);
+    setSelectedBatchError('');
+    setSelectedBatchDetails(null);
+    try {
+      const details = await storeService.getBatchDetails(
+        selectedBatchId,
+        selectedMedicineId ? { medicineId: selectedMedicineId } : {}
+      );
+      setSelectedBatchDetails(details);
+    } catch (err) {
+      setSelectedBatchDetails(null);
+      setSelectedBatchError(
+        err.response?.data?.message ||
+          'The requested medicine batch could not be found or you do not have permission to view it.'
+      );
+    } finally {
+      setSelectedBatchLoading(false);
+    }
+  }, [selectedBatchId, selectedMedicineId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedBatchId) {
+      setSelectedBatchDetails(null);
+      setSelectedBatchError('');
+      setSelectedBatchLoading(false);
+      return undefined;
+    }
+    setSelectedBatchLoading(true);
+    setSelectedBatchError('');
+    setSelectedBatchDetails(null);
+
+    storeService
+      .getBatchDetails(
+        selectedBatchId,
+        selectedMedicineId ? { medicineId: selectedMedicineId } : {}
+      )
+      .then((details) => {
+        if (!cancelled) {
+          setSelectedBatchDetails(details);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSelectedBatchDetails(null);
+          setSelectedBatchError(
+            err.response?.data?.message ||
+              'The requested medicine batch could not be found or you do not have permission to view it.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSelectedBatchLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBatchId, selectedMedicineId]);
+
+  const handleSelectBatchDetails = useCallback(
+    (batch) => {
+      if (!batch?._id) return;
+      const medId =
+        typeof batch.medicineId === 'object' ? batch.medicineId?._id : batch.medicineId;
+      const params = new URLSearchParams();
+      params.set('tab', 'BATCHES');
+      params.set('batchId', String(batch._id));
+      if (medId) params.set('medicineId', String(medId));
+      navigate(`/admin/store/purchases?${params.toString()}`);
+    },
+    [navigate]
+  );
+
+  const handleClearBatchSelection = useCallback(() => {
+    if (routeBatchId) {
+      navigate('/admin/store/purchases?tab=BATCHES', { replace: true });
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('batchId');
+    next.delete('medicineId');
+    next.set('tab', 'BATCHES');
+    setSearchParams(next, { replace: true });
+  }, [routeBatchId, navigate, searchParams, setSearchParams]);
 
   const handleSaveSupplier = async (e) => {
     e.preventDefault();
@@ -147,7 +274,7 @@ export default function SuppliersPurchasesPage() {
       setAdjModalBatch(null);
       setAdjForm({ transactionType: 'DAMAGED', quantityChange: '-1', reason: '', confirmWriteOff: false });
       setFeedback({ type: 'success', message: 'Batch adjustment written to immutable stock ledger.' });
-      loadAll();
+      await Promise.all([loadAll(), selectedBatchId ? loadSelectedBatch() : Promise.resolve()]);
     } catch (err) {
       setFeedback({ type: 'danger', message: err.response?.data?.message || 'Adjustment failed.' });
     }
@@ -178,8 +305,57 @@ export default function SuppliersPurchasesPage() {
     { key: 'address', header: 'Address' },
   ];
 
+  const filteredBatches = useMemo(() => {
+    const needle = batchSearch.trim().toLowerCase();
+    return (batches || []).filter((b) => {
+      if (batchExpiryFilter === 'EXPIRED' && !b.isExpired) return false;
+      if (batchExpiryFilter === 'NEAR_EXPIRY' && !b.isNearExpiry) return false;
+      if (batchExpiryFilter === 'UNVERIFIED' && !b.isUnverified) return false;
+      if (batchExpiryFilter === 'ACTIVE' && (b.isExpired || b.isUnverified || b.remainingQuantity <= 0)) return false;
+      if (!needle) return true;
+      const hay = [
+        b.medicineId?.medicineName,
+        b.medicineId?.genericName,
+        b.medicineId?.sku,
+        b.batchNumber,
+        b.supplierId?.name,
+        b.status,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [batches, batchSearch, batchExpiryFilter]);
+
   const batchCols = [
-    { key: 'medicine', header: 'Medicine', render: (r) => r.medicineId?.medicineName || r.medicineId?.genericName || '—' },
+    {
+      key: 'medicine',
+      header: 'Medicine',
+      render: (r) => {
+        const isSelected = Boolean(selectedBatchId) && String(r._id) === String(selectedBatchId);
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+            <strong style={{ color: isSelected ? 'var(--accent-primary)' : 'inherit' }}>
+              {r.medicineId?.medicineName || r.medicineId?.genericName || '—'}
+            </strong>
+            {isSelected && (
+              <span
+                className="glass-sidebar__badge"
+                data-testid={`selected-batch-badge-${r.batchNumber}`}
+                style={{
+                  background: 'rgba(14, 165, 233, 0.2)',
+                  color: 'var(--accent-primary)',
+                  border: '1px solid rgba(14, 165, 233, 0.45)',
+                }}
+              >
+                Selected
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
     { key: 'batchNumber', header: 'Batch #', render: (r) => <code>{r.batchNumber}</code> },
     {
       key: 'expiryDate',
@@ -204,22 +380,42 @@ export default function SuppliersPurchasesPage() {
       key: 'actions',
       header: t('common.actions'),
       render: (r) => (
-        <GlassButton
-          size="sm"
-          variant="ghost"
-          leftIcon={<Wrench size={13} />}
-          onClick={() => {
-            setAdjModalBatch(r);
-            setAdjForm({
-              transactionType: r.isExpired ? 'EXPIRED' : 'DAMAGED',
-              quantityChange: r.remainingQuantity > 0 ? String(-r.remainingQuantity) : '-1',
-              reason: r.isExpired ? 'Isolate / write-off expired batch' : '',
-              confirmWriteOff: false,
-            });
-          }}
-        >
-          Adjust
-        </GlassButton>
+        <div style={{ display: 'flex', gap: '0.38rem', flexWrap: 'wrap' }}>
+          <GlassButton
+            size="sm"
+            variant={String(r._id) === String(selectedBatchId) ? 'secondary' : 'ghost'}
+            leftIcon={<Eye size={13} />}
+            data-testid={`view-batch-btn-${r.batchNumber}`}
+            onClick={() => handleSelectBatchDetails(r)}
+          >
+            View Details
+          </GlassButton>
+          <GlassButton
+            size="sm"
+            variant="primary"
+            leftIcon={<Edit3 size={13} />}
+            data-testid={`edit-batch-btn-${r.batchNumber}`}
+            onClick={() => setEditBatchTarget(r)}
+          >
+            Edit Batch
+          </GlassButton>
+          <GlassButton
+            size="sm"
+            variant="ghost"
+            leftIcon={<Wrench size={13} />}
+            onClick={() => {
+              setAdjModalBatch(r);
+              setAdjForm({
+                transactionType: r.isExpired ? 'EXPIRED' : 'DAMAGED',
+                quantityChange: r.remainingQuantity > 0 ? String(-r.remainingQuantity) : '-1',
+                reason: r.isExpired ? 'Isolate / write-off expired batch' : '',
+                confirmWriteOff: false,
+              });
+            }}
+          >
+            Adjust
+          </GlassButton>
+        </div>
       ),
     },
   ];
@@ -256,9 +452,31 @@ export default function SuppliersPurchasesPage() {
         />
       )}
 
+      {selectedBatchId && (
+        <BatchDetailsPanel
+          details={selectedBatchDetails}
+          loading={selectedBatchLoading}
+          error={selectedBatchError}
+          onBackToDashboard={() => navigate('/admin')}
+          onOpenAllAlerts={() => navigate('/admin/expiry-alerts')}
+          onClearSelection={handleClearBatchSelection}
+          onEditBatch={(b) => setEditBatchTarget(b)}
+          onAdjustBatch={(b) => {
+            setAdjModalBatch(b);
+            setAdjForm({
+              transactionType: b.isExpired ? 'EXPIRED' : 'DAMAGED',
+              quantityChange: b.remainingQuantity > 0 ? String(-b.remainingQuantity) : '-1',
+              reason: b.isExpired ? 'Isolate / write-off expired batch' : '',
+              confirmWriteOff: false,
+            });
+          }}
+          onRetry={loadSelectedBatch}
+        />
+      )}
+
       <GlassPanel>
-        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.65rem', marginBottom: '1rem' }}>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.55rem', marginBottom: '0.75rem' }}>
+          <div className="admin-settings-tabs">
             {['PURCHASES', 'SUPPLIERS', 'BATCHES', 'LEDGER'].map((tab) => (
               <GlassButton key={tab} size="sm" variant={subTab === tab ? 'primary' : 'ghost'} onClick={() => setSubTab(tab)}>
                 {tab}
@@ -266,7 +484,7 @@ export default function SuppliersPurchasesPage() {
             ))}
           </div>
 
-          <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <GlassButton size="sm" variant="secondary" leftIcon={<CheckCircle2 size={15} />} onClick={handleReconcile}>
               {t('storeModule.reconcileLedger')}
             </GlassButton>
@@ -279,15 +497,61 @@ export default function SuppliersPurchasesPage() {
           </div>
         </div>
 
+        {subTab === 'BATCHES' && (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))',
+              gap: '0.65rem',
+              marginBottom: '0.85rem',
+              alignItems: 'end',
+            }}
+          >
+            <GlassInput
+              label="Search Medicine / Batch"
+              placeholder="Medicine name, SKU, batch #, supplier..."
+              value={batchSearch}
+              onChange={(e) => setBatchSearch(e.target.value)}
+              leftIcon={<Search size={15} />}
+            />
+            <GlassSelect
+              label="Expiry Status Filter"
+              value={batchExpiryFilter}
+              onChange={(e) => setBatchExpiryFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: `All Batches (${batches.length})` },
+                { value: 'EXPIRED', label: 'Expired Only' },
+                { value: 'NEAR_EXPIRY', label: 'Near Expiry' },
+                { value: 'ACTIVE', label: 'Active & Valid Stock' },
+                { value: 'UNVERIFIED', label: 'Unverified / Missing Expiry' },
+              ]}
+            />
+          </div>
+        )}
+
         {subTab === 'PURCHASES' && <GlassTable columns={poCols} rows={purchases} rowKey="_id" emptyMessage={loading ? t('common.loading') : 'No purchases registered yet.'} />}
         {subTab === 'SUPPLIERS' && <GlassTable columns={supCols} rows={suppliers} rowKey="_id" emptyMessage={loading ? t('common.loading') : 'No suppliers registered yet.'} />}
-        {subTab === 'BATCHES' && <GlassTable columns={batchCols} rows={batches} rowKey="_id" emptyMessage={loading ? t('common.loading') : 'No inventory batches found.'} />}
+        {subTab === 'BATCHES' && <GlassTable columns={batchCols} rows={filteredBatches} rowKey="_id" emptyMessage={loading ? t('common.loading') : 'No inventory batches match the current filter.'} />}
         {subTab === 'LEDGER' && <GlassTable columns={ledgerCols} rows={ledger} rowKey="_id" emptyMessage={loading ? t('common.loading') : 'No stock transactions recorded yet.'} />}
       </GlassPanel>
 
+      <EditBatchModal
+        isOpen={Boolean(editBatchTarget)}
+        batch={editBatchTarget}
+        suppliers={suppliers}
+        onClose={() => setEditBatchTarget(null)}
+        onSaved={async (updated) => {
+          setFeedback({
+            type: 'success',
+            message: `Batch ${updated.batchNumber} updated (Expiry: ${formatCalendarDate(updated.expiryDate)}). Expiry alerts recalculated.`,
+          });
+          await Promise.all([loadAll(), selectedBatchId ? loadSelectedBatch() : Promise.resolve()]);
+        }}
+      />
+
       {/* Add Supplier Modal */}
       <GlassModal isOpen={supplierModalOpen} onClose={() => setSupplierModalOpen(false)} title={t('storeModule.addSupplier')}>
-        <form onSubmit={handleSaveSupplier} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <form onSubmit={handleSaveSupplier} className="bmc-form">
           <GlassInput label="Supplier Name *" required value={supForm.name} onChange={(e) => setSupForm((p) => ({ ...p, name: e.target.value }))} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: '0.7rem' }}>
             <GlassInput label="Contact Person" value={supForm.contactPerson} onChange={(e) => setSupForm((p) => ({ ...p, contactPerson: e.target.value }))} />
@@ -315,8 +579,8 @@ export default function SuppliersPurchasesPage() {
           );
           const expectedGrossProfit = expectedSalesValue - totalPurchaseCost;
           return (
-            <form onSubmit={handleSavePurchase} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr', gap: '0.7rem' }}>
+            <form onSubmit={handleSavePurchase} className="bmc-form">
+              <div className="bmc-form-grid bmc-form-grid--3">
                 <GlassSelect
                   label="Supplier *"
                   value={poForm.supplierId}
@@ -492,7 +756,7 @@ export default function SuppliersPurchasesPage() {
 
       {/* Batch Adjustment / Write-Off Modal */}
       <GlassModal isOpen={Boolean(adjModalBatch)} onClose={() => setAdjModalBatch(null)} title={t('storeModule.adjustStock')}>
-        <form onSubmit={handleAdjustBatch} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <form onSubmit={handleAdjustBatch} className="bmc-form">
           <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
             Batch: <strong>{adjModalBatch?.batchNumber}</strong> · Current Qty: <strong>{adjModalBatch?.remainingQuantity}</strong>
           </p>

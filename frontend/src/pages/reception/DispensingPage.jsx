@@ -434,15 +434,15 @@ export default function DispensingPage() {
 
       {modeTab === 'MANUAL' ? (
         <GlassPanel>
-          <div style={{ marginBottom: '1rem' }}>
-            <h3 style={{ fontSize: '1.08rem', fontWeight: 800 }}>Manual / Handwritten Prescription Entry</h3>
-            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+          <div style={{ marginBottom: '0.6rem' }}>
+            <h3 style={{ fontSize: '1rem', fontWeight: 800 }}>Manual / Handwritten Prescription Entry</h3>
+            <p style={{ fontSize: '0.81rem', color: 'var(--text-secondary)' }}>
               Enter physical prescriptions brought by patients from OPD. Each medicine is matched cleanly against clinic stock without deducting inventory until payment and dispensing succeed.
             </p>
           </div>
 
-          <form onSubmit={handleSubmitManualPrescription} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.8rem', alignItems: 'start' }}>
+          <form onSubmit={handleSubmitManualPrescription} className="bmc-form">
+            <div className="bmc-form-grid bmc-form-grid--auto">
               <div>
                 <GlassInput
                   label="Search Patient (ID, Name, Phone) *"
@@ -568,7 +568,7 @@ export default function DispensingPage() {
 
                   {item.mode === 'CATALOG' ? (
                     <>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0.65rem', alignItems: 'end' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '0.65rem', alignItems: 'end' }}>
                         <GlassInput
                           label="Search Stock Catalog"
                           placeholder="Name, brand, strength..."
@@ -753,7 +753,7 @@ export default function DispensingPage() {
       ) : (
         <>
           <GlassPanel>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: '0.6rem', marginBottom: '0.65rem' }}>
               <GlassInput
                 placeholder="Search Rx #, patient name, patient ID, or doctor..."
                 value={q}
@@ -993,7 +993,7 @@ export default function DispensingPage() {
                   },
                 ];
                 return (
-                  <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <div style={{ marginTop: '0.65rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                     <GlassTable columns={itemizedColumns} rows={items} rowKey="_id" />
                     <div
                       className="glass-surface"
@@ -1019,8 +1019,8 @@ export default function DispensingPage() {
               })()}
 
               {!isDispensed && hasDispensableClinicItems && (
-                <div style={{ marginTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'end', flexWrap: 'wrap', gap: '0.75rem' }}>
-                  <div style={{ flex: 1, minWidth: '220px' }}>
+                <div style={{ marginTop: '0.65rem', display: 'flex', justifyContent: 'space-between', alignItems: 'end', flexWrap: 'wrap', gap: '0.6rem' }}>
+                  <div style={{ flex: 1, minWidth: 'min(220px, 100%)' }}>
                     <GlassInput label="Dispensing Notes (Optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
                   </div>
                   <GlassButton

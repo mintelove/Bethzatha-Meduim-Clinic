@@ -25,6 +25,9 @@ import {
   createPrescription,
   getVisitPrescriptionDraft,
   savePrescriptionDraft,
+  getConsultationWorkspaceDraft,
+  saveConsultationWorkspaceDraft,
+  clearConsultationWorkspaceDraftSection,
   listPrescriptions,
   generatePrescriptionPdfBuffer,
   returnPatientToReceptionForPayment,
@@ -322,6 +325,34 @@ export const getPrescriptionDraft = asyncHandler(async (req, res) => {
   });
 });
 
+export const getWorkspaceDraft = asyncHandler(async (req, res) => {
+  const draft = await getConsultationWorkspaceDraft(req.params.visitId, req.user);
+  return sendSuccess(res, {
+    message: 'Consultation workspace draft retrieved.',
+    data: { draft },
+  });
+});
+
+export const putWorkspaceDraft = asyncHandler(async (req, res) => {
+  const result = await saveConsultationWorkspaceDraft(req.params.visitId, req.body, req.user);
+  return sendSuccess(res, {
+    message: result.stale ? 'Newer draft already saved on server.' : 'Draft saved.',
+    data: result,
+  });
+});
+
+export const deleteWorkspaceDraftSection = asyncHandler(async (req, res) => {
+  const draft = await clearConsultationWorkspaceDraftSection(
+    req.params.visitId,
+    req.params.section,
+    req.user
+  );
+  return sendSuccess(res, {
+    message: `Draft section "${req.params.section}" cleared.`,
+    data: { draft },
+  });
+});
+
 export const postPrescriptionDraft = asyncHandler(async (req, res) => {
   const draft = await savePrescriptionDraft(req.body, req.user, extractReqMeta(req));
   return sendSuccess(res, {
@@ -359,10 +390,10 @@ export const postReturnVisitForPayment = asyncHandler(async (req, res) => {
 });
 
 export const getUltrasoundTypes = asyncHandler(async (_req, res) => {
-  const { types, clinicInfo } = await getUltrasoundClinicMeta();
+  const { types, standardTemplates, clinicInfo } = await getUltrasoundClinicMeta();
   return sendSuccess(res, {
     message: 'Ultrasound examination types retrieved.',
-    data: { types, clinicInfo },
+    data: { types, standardTemplates, clinicInfo },
   });
 });
 

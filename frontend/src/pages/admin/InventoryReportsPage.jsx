@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FileDown, FileSpreadsheet } from 'lucide-react';
+import { FileDown, FileSpreadsheet, Printer } from 'lucide-react';
 import {
   GlassPanel,
   GlassButton,
@@ -12,6 +12,12 @@ import {
 import { storeService } from '../../services/store.service';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
+import {
+  A4FinancialPrintHeader,
+  A4FinancialPrintFooter,
+  A4OrientationSelector,
+  triggerA4BrowserPrint,
+} from '../../components/print/A4FinancialPrintHeader';
 
 const REPORT_TYPES = [
   { value: 'CURRENT_STOCK', label: 'Current Stock' },
@@ -38,6 +44,7 @@ export default function InventoryReportsPage() {
   const [endDate, setEndDate] = useState('');
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [printOrientation, setPrintOrientation] = useState('portrait');
   const [error, setError] = useState('');
 
   const loadReport = useCallback(async () => {
@@ -70,6 +77,7 @@ export default function InventoryReportsPage() {
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           timezone: 'Africa/Addis_Ababa',
+          ...(format === 'pdf' ? { orientation: printOrientation } : {}),
         },
         format
       );
@@ -102,8 +110,16 @@ export default function InventoryReportsPage() {
         <GlassNotification type="danger" message={error} onDismiss={() => setError('')} />
       )}
 
+      <div className="a4-print-report">
+        <A4FinancialPrintHeader
+          reportTitle={report?.title || 'Pharmacy & Inventory Financial Report'}
+          subtitle={`Inventory & Pharmacy Financial Export (${type})`}
+          period={`${startDate || 'All'} to ${endDate || 'Present'} (Africa/Addis_Ababa)`}
+          branch="Main Clinic"
+        />
       <GlassPanel>
         <div
+          className="a4-no-print"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -124,7 +140,11 @@ export default function InventoryReportsPage() {
             <GlassInput type="date" label="End Date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
           </div>
 
-          <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <A4OrientationSelector value={printOrientation} onChange={setPrintOrientation} />
+            <GlassButton size="sm" variant="secondary" leftIcon={<Printer size={15} />} onClick={() => triggerA4BrowserPrint(printOrientation)}>
+              Print
+            </GlassButton>
             <GlassButton size="sm" variant="secondary" leftIcon={<FileDown size={15} />} onClick={() => handleExport('pdf')}>
               {t('storeModule.exportPdf')}
             </GlassButton>
@@ -151,6 +171,8 @@ export default function InventoryReportsPage() {
           emptyMessage={loading ? t('common.loading') : 'No rows match this report filter.'}
         />
       </GlassPanel>
+      <A4FinancialPrintFooter reportTitle={report?.title || 'Pharmacy & Inventory Financial Report'} />
+      </div>
     </PageContent>
   );
 }

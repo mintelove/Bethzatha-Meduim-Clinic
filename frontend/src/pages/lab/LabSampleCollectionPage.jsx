@@ -475,7 +475,7 @@ export default function LabSampleCollectionPage() {
         closeLabel="Cancel"
       >
         {collectTarget && (
-          <form onSubmit={handleConfirmCollect} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <form onSubmit={handleConfirmCollect} className="bmc-form">
             <div
               style={{
                 padding: '0.68rem 0.82rem',

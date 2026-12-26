@@ -454,7 +454,7 @@ export default function ReceptionDashboardPage() {
                     flexWrap: 'wrap',
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: '240px' }}>
+                  <div style={{ flex: 1, minWidth: 'min(240px, 100%)' }}>
                     <div style={{ fontWeight: 800, fontSize: '0.94rem', color: 'var(--status-warning)' }}>
                       {alert.titleEn}
                     </div>
@@ -505,7 +505,7 @@ export default function ReceptionDashboardPage() {
                   onClick={() => setActiveDispenseRxId(rx._id)}
                   className={`rx-glow-banner ${rxPaid ? 'rx-glow-banner--paid' : ''}`.trim()}
                 >
-                  <div style={{ flex: 1, minWidth: '240px' }}>
+                  <div style={{ flex: 1, minWidth: 'min(240px, 100%)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                       <span className={`rx-new-tag ${rxPaid ? 'rx-new-tag--paid' : ''}`.trim()}>
                         <Sparkles size={11} />
@@ -634,7 +634,7 @@ export default function ReceptionDashboardPage() {
           onSubmit={handleQuickSearch}
           style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}
         >
-          <div style={{ flex: 1, minWidth: '240px' }}>
+          <div style={{ flex: 1, minWidth: 'min(240px, 100%)' }}>
             <GlassInput
               placeholder={t('reception.quickSearchPlaceholder')}
               value={quickQuery}

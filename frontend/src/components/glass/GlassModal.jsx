@@ -39,21 +39,22 @@ export default function GlassModal({
     >
       <div className={`glass-surface-elevated glass-modal ${sizeClass}`.trim()}>
         <div className="glass-modal__header">
-          <h2 style={{ fontSize: '1.15rem', fontWeight: 700 }}>{title}</h2>
+          <h2 style={{ fontSize: '1.1rem', fontWeight: 700, minWidth: 0, wordBreak: 'break-word' }}>{title}</h2>
           {onClose && (
             <GlassButton
               variant="ghost"
               size="sm"
               onClick={onClose}
               aria-label={closeLabel}
+              style={{ flexShrink: 0 }}
             >
               <X size={18} />
             </GlassButton>
           )}
         </div>
-        <div>{children}</div>
+        <div className="glass-modal__body">{children}</div>
         {footer && (
-          <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', flexWrap: 'wrap' }}>
+          <div className="glass-modal__footer">
             {footer}
           </div>
         )}

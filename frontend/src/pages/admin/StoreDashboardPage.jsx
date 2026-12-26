@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Pill,
@@ -25,7 +26,19 @@ import PageContent from '../../components/layout/PageContent';
 
 export default function StoreDashboardPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
+
+  const openBatchDetails = (b) => {
+    const bid = b?.batchId || b?._id;
+    if (!bid) return;
+    const mid = b?.medicine?._id || b?.medicineId;
+    navigate(
+      `/admin/store/purchases?tab=BATCHES&batchId=${encodeURIComponent(bid)}${
+        mid ? `&medicineId=${encodeURIComponent(mid)}` : ''
+      }`
+    );
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -145,7 +158,7 @@ export default function StoreDashboardPage() {
       </div>
 
       {/* Live Alerts */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '1rem' }}>
         <GlassPanel>
           <h3 style={{ fontSize: '0.98rem', fontWeight: 800, marginBottom: '0.6rem', color: 'var(--status-warning)' }}>
             {t('storeModule.lowStockAlerts')} ({lowAlerts.length})
@@ -178,15 +191,17 @@ export default function StoreDashboardPage() {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
               {nearAlerts.slice(0, 6).map((b) => (
-                <div
+                <button
+                  type="button"
                   key={b.batchId}
-                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '0.45rem 0.65rem', borderRadius: '0.6rem', background: 'var(--glass-surface)' }}
+                  onClick={() => openBatchDetails(b)}
+                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '0.45rem 0.65rem', borderRadius: '0.6rem', background: 'var(--glass-surface)', border: '1px solid transparent', color: 'inherit', cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit' }}
                 >
                   <span><strong>{b.medicine?.genericName}</strong> ({b.batchNumber})</span>
                   <span style={{ fontWeight: 700, color: 'var(--status-warning)' }}>
-                    {b.daysToExpiry}d · {b.remainingQuantity} left
+                    {b.daysToExpiry}d · {b.remainingQuantity} left →
                   </span>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -201,15 +216,17 @@ export default function StoreDashboardPage() {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
               {expAlerts.slice(0, 6).map((b) => (
-                <div
+                <button
+                  type="button"
                   key={b.batchId}
-                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '0.45rem 0.65rem', borderRadius: '0.6rem', background: 'var(--status-danger-bg)' }}
+                  onClick={() => openBatchDetails(b)}
+                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '0.45rem 0.65rem', borderRadius: '0.6rem', background: 'var(--status-danger-bg)', border: '1px solid transparent', color: 'inherit', cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit' }}
                 >
                   <span><strong>{b.medicine?.genericName}</strong> ({b.batchNumber})</span>
                   <span style={{ fontWeight: 700, color: 'var(--status-danger)' }}>
-                    Exp {formatCalendarDate(b.expiryDate)} · {b.remainingQuantity}
+                    Exp {formatCalendarDate(b.expiryDate)} · {b.remainingQuantity} →
                   </span>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -224,15 +241,17 @@ export default function StoreDashboardPage() {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
               {unverifiedAlerts.slice(0, 6).map((b) => (
-                <div
+                <button
+                  type="button"
                   key={b.batchId}
-                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '0.45rem 0.65rem', borderRadius: '0.6rem', background: 'var(--status-warning-bg)' }}
+                  onClick={() => openBatchDetails(b)}
+                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '0.45rem 0.65rem', borderRadius: '0.6rem', background: 'var(--status-warning-bg)', border: '1px solid transparent', color: 'inherit', cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit' }}
                 >
                   <span><strong>{b.medicine?.genericName}</strong> ({b.batchNumber})</span>
                   <span style={{ fontWeight: 700, color: 'var(--status-warning)' }}>
-                    Missing Expiry · {b.remainingQuantity}
+                    Missing Expiry · {b.remainingQuantity} →
                   </span>
-                </div>
+                </button>
               ))}
             </div>
           )}

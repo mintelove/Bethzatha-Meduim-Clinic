@@ -3,16 +3,23 @@ import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
 import {
   CLINIC_EXCEL_COLORS,
-  CLINIC_PDF_COLORS,
   addClinicExcelBanner,
-  attachPdfFooters,
-  drawClinicPdfHeader,
-  drawPdfInfoCard,
-  drawPdfTable,
   sanitizeSheetName,
   styleExcelDataRow,
   styleExcelHeaderAndFreeze,
 } from '../utils/exportDesignSystem.js';
+import {
+  createA4PdfDocument,
+  drawA4ClinicHeader,
+  drawA4KpiSummaryGrid,
+  drawA4SectionTitle,
+  drawA4TransactionTable,
+  attachA4Footers,
+  fmtEtb,
+  fmtNum as fmtA4Num,
+  getStatusTone,
+  resolveOrientation,
+} from '../utils/a4FinancialPrintSystem.js';
 import Medicine from '../models/Medicine.js';
 import MedicineCategory from '../models/MedicineCategory.js';
 import Supplier from '../models/Supplier.js';
@@ -38,6 +45,11 @@ import { dispatchNotification } from './notification.service.js';
 import { acknowledgeTransfersByVisit } from './transfer.service.js';
 import { classifyStockStatus } from './stock.service.js';
 import { resolveDateWindow, getLocalYmd } from './admin.service.js';
+import {
+  normalizeExpirySettings,
+  getLocalYmdInTz,
+  classifyBatchExpiryStatus,
+} from './expiryNotification.service.js';
 import { resolveDateIntervals, buildDateIntervalsMongoClause } from '../utils/dateFilter.js';
 import { getIO } from '../config/socket.js';
 
@@ -74,8 +86,13 @@ const createLedgerEntry = async (
     previousQuantity,
     quantityChange,
     newQuantity,
-    unitCostSnapshot = 0,
+    unitCostSnapshot = null,
+    costDataStatus = 'RECORDED',
     sellingPriceSnapshot = 0,
+    batchNumberSnapshot = '',
+    branch = 'Main Clinic',
+    allocationGroupId = '',
+    allocationSequence = 1,
     referenceType,
     referenceId = '',
     referenceNumber = '',
@@ -101,7 +118,12 @@ const createLedgerEntry = async (
         quantityChange,
         newQuantity,
         unitCostSnapshot,
+        costDataStatus,
         sellingPriceSnapshot,
+        batchNumberSnapshot,
+        branch: String(branch || '').trim() || 'Main Clinic',
+        allocationGroupId,
+        allocationSequence,
         referenceType,
         referenceId: String(referenceId || ''),
         referenceNumber,
@@ -674,6 +696,27 @@ export const listStoreMedicines = async ({
       enriched = enriched.filter((m) => m.expiredQuantity > 0);
     } else if (availability === 'UNVERIFIED' || availability === 'UNVERIFIED_SAMPLE') {
       enriched = enriched.filter((m) => m.unverifiedQuantity > 0);
+    } else if (availability === 'STOCK_ALERTS') {
+      enriched = enriched.filter(
+        (m) =>
+          m.isActive !== false &&
+          (m.availableQuantity <= 0 ||
+            m.availableQuantity <= Number(m.reorderLevel || 0) ||
+            ['OUT_OF_STOCK', 'CRITICAL_STOCK', 'LOW_STOCK', 'UNVERIFIED_SAMPLE'].includes(
+              m.stockStatus
+            ))
+      );
+    } else if (availability === 'LOW_STOCK') {
+      enriched = enriched.filter(
+        (m) =>
+          m.stockStatus === 'LOW_STOCK' ||
+          m.stockStatus === 'CRITICAL_STOCK' ||
+          (m.availableQuantity > 0 && m.availableQuantity <= Number(m.reorderLevel || 0))
+      );
+    } else if (availability === 'OUT_OF_STOCK') {
+      enriched = enriched.filter(
+        (m) => m.stockStatus === 'OUT_OF_STOCK' || m.availableQuantity <= 0
+      );
     } else {
       enriched = enriched.filter((m) => m.stockStatus === availability);
     }
@@ -1216,6 +1259,136 @@ export const listBatches = async ({ medicineId, status = 'ALL', expiryState = 'A
   return enriched;
 };
 
+/**
+ * Retrieves full read-only details and stock history for a single inventory batch.
+ * Validates batchId (and optional medicineId match) strictly on the backend and
+ * never modifies stock quantities or any database document.
+ */
+export const getBatchDetails = async (batchId, { medicineId } = {}) => {
+  if (!mongoose.Types.ObjectId.isValid(batchId)) {
+    throw new ApiError(400, 'INVALID_BATCH_ID', 'Invalid batch identifier.');
+  }
+  if (medicineId && !mongoose.Types.ObjectId.isValid(medicineId)) {
+    throw new ApiError(400, 'INVALID_MEDICINE_ID', 'Invalid medicine identifier.');
+  }
+
+  const batch = await InventoryBatch.findById(batchId)
+    .populate(
+      'medicineId',
+      'sku medicineName genericName brandName category strength dosageForm unit purchasePrice sellingPrice reorderLevel manufacturer isActive'
+    )
+    .populate('supplierId', 'name supplierCode contactPerson phone address')
+    .populate('purchaseId', 'purchaseNumber supplierInvoiceRef receivedDate totalCost')
+    .populate('verifiedBy', 'username displayName')
+    .lean();
+
+  if (!batch) {
+    throw new ApiError(404, 'BATCH_NOT_FOUND', 'The requested medicine batch could not be found.');
+  }
+
+  const med = batch.medicineId && typeof batch.medicineId === 'object' ? batch.medicineId : null;
+  const resolvedMedicineId = med?._id ? String(med._id) : String(batch.medicineId || '');
+
+  if (medicineId && resolvedMedicineId !== String(medicineId)) {
+    throw new ApiError(
+      404,
+      'BATCH_NOT_FOUND',
+      'The requested batch does not belong to the specified medicine.'
+    );
+  }
+
+  const settingsDoc = await getOrCreateGlobalSettings();
+  const cfg = normalizeExpirySettings(settingsDoc);
+  const currency = settingsDoc.currency || 'ETB';
+
+  const isUnverified = batch.status === 'UNVERIFIED' || batch.isVerified === false || !batch.expiryDate;
+  let expiryYmd = null;
+  let daysRemaining = null;
+  let expiryStatus = 'UNVERIFIED';
+  let isExpired = false;
+  let isNearExpiry = false;
+
+  if (!isUnverified && batch.expiryDate) {
+    const expDate = new Date(batch.expiryDate);
+    if (!Number.isNaN(expDate.getTime())) {
+      expiryYmd = getLocalYmdInTz(expDate, cfg.timezone);
+      const classified = classifyBatchExpiryStatus({
+        expiryYmd,
+        todayYmd: cfg.todayYmd,
+        thresholdYmd: cfg.thresholdYmd,
+        alertsEnabled: cfg.enabled,
+      });
+      expiryStatus = classified.expiryStatus;
+      daysRemaining = classified.daysRemaining;
+      isExpired = batch.status === 'EXPIRED' || daysRemaining < 0;
+      isNearExpiry = !isExpired && classified.isAlert;
+    }
+  }
+
+  const remainingQuantity = Number(batch.remainingQuantity || 0);
+  const receivedQuantity = Number(batch.initialQuantity || 0);
+  const purchasePrice =
+    batch.unitCost !== null && batch.unitCost !== undefined && Number.isFinite(Number(batch.unitCost))
+      ? Number(batch.unitCost)
+      : Number(med?.purchasePrice || 0);
+  const sellingPrice =
+    batch.sellingPrice !== null && batch.sellingPrice !== undefined && Number.isFinite(Number(batch.sellingPrice))
+      ? Number(batch.sellingPrice)
+      : Number(med?.sellingPrice || 0);
+  const totalPurchaseValueAtRisk = roundMoney(remainingQuantity * purchasePrice);
+  const dispensableQuantity =
+    isExpired || isUnverified || batch.status !== 'ACTIVE' ? 0 : remainingQuantity;
+
+  const medicineName =
+    (med?.medicineName && med.medicineName.trim()) ||
+    `${med?.genericName || 'Medicine'}${med?.strength ? ` ${med.strength}` : ''}`.trim();
+
+  const stockHistory = await StockTransaction.find({ batchId: batch._id })
+    .sort({ occurredAt: -1, createdAt: -1 })
+    .limit(100)
+    .populate('responsibleUserId', 'username displayName role')
+    .lean();
+
+  return {
+    batch: {
+      ...batch,
+      batchId: batch._id,
+      medicineId: med || batch.medicineId,
+      medicineObjectId: resolvedMedicineId,
+      medicineName,
+      medicineSku: med?.sku || '',
+      medicineCategory: med?.category || 'General',
+      genericName: med?.genericName || medicineName,
+      brandName: med?.brandName || '',
+      strength: med?.strength || '',
+      dosageForm: med?.dosageForm || '',
+      unit: med?.unit || 'UNIT',
+      manufacturer: med?.manufacturer || '',
+      expiryYmd,
+      daysRemaining,
+      daysToExpiry: daysRemaining,
+      expiryStatus,
+      isUnverified,
+      isExpired,
+      isNearExpiry,
+      availableQuantity: remainingQuantity,
+      receivedQuantity,
+      remainingQuantity,
+      dispensableQuantity,
+      purchasePrice: roundMoney(purchasePrice),
+      unitCost: roundMoney(purchasePrice),
+      sellingPrice: roundMoney(sellingPrice),
+      totalPurchaseValueAtRisk,
+      branch: (batch.branch && batch.branch.trim()) || 'Main Clinic Store',
+      supplier: batch.supplierId && typeof batch.supplierId === 'object' ? batch.supplierId : null,
+      purchase: batch.purchaseId && typeof batch.purchaseId === 'object' ? batch.purchaseId : null,
+      currency,
+    },
+    stockHistory,
+    settings: cfg,
+  };
+};
+
 export const verifyStockBatch = async (batchId, payload, actor, reqMeta = {}) => {
   const now = new Date();
   const expiryDate = new Date(payload.expiryDate);
@@ -1266,10 +1439,6 @@ export const verifyStockBatch = async (batchId, payload, actor, reqMeta = {}) =>
   batch.status = batch.remainingQuantity > 0 ? 'ACTIVE' : 'DEPLETED';
   await batch.save();
 
-  if (payload.category !== undefined && payload.categoryId === undefined) {
-    const catDoc = await MedicineCategory.findOne({ nameEn: payload.category.trim() }).lean();
-    if (catDoc) med.categoryId = catDoc._id;
-  }
   if (payload.sellingPrice !== undefined) {
     await Medicine.findByIdAndUpdate(batch.medicineId, {
       $set: { sellingPrice: roundMoney(payload.sellingPrice) },
@@ -1291,6 +1460,263 @@ export const verifyStockBatch = async (batchId, payload, actor, reqMeta = {}) =>
 
   emitEvent('stock:updated', { action: 'BATCH_VERIFIED', batchId: String(batch._id) });
   return batch.toObject();
+};
+
+export const updateStockBatch = async (batchId, payload, actor, reqMeta = {}) => {
+  const session = await mongoose.startSession();
+  let updatedBatchId = null;
+  let auditMetadata = null;
+
+  try {
+    await session.withTransaction(async () => {
+      const batch = await InventoryBatch.findById(batchId).session(session);
+      if (!batch) {
+        throw new ApiError(404, 'BATCH_NOT_FOUND', 'Inventory batch not found.');
+      }
+
+      const med = await Medicine.findById(batch.medicineId).session(session).lean();
+      const now = new Date();
+
+      const previousBatchNumber = batch.batchNumber;
+      const previousExpiryDate = batch.expiryDate ? new Date(batch.expiryDate) : null;
+      const previousManufactureDate = batch.manufactureDate ? new Date(batch.manufactureDate) : null;
+      const previousUnitCost = Number(batch.unitCost ?? 0);
+      const previousSellingPrice = batch.sellingPrice !== null && batch.sellingPrice !== undefined
+        ? Number(batch.sellingPrice)
+        : null;
+      const previousRemainingQuantity = Number(batch.remainingQuantity ?? 0);
+      const previousSupplierId = batch.supplierId ? String(batch.supplierId) : null;
+
+      // Validate & update batchNumber if provided
+      if (payload.batchNumber !== undefined) {
+        const cleanBatchNumber = String(payload.batchNumber).trim();
+        if (!cleanBatchNumber) {
+          throw new ApiError(400, 'INVALID_BATCH_NUMBER', 'Batch number cannot be empty.');
+        }
+        if (cleanBatchNumber !== batch.batchNumber) {
+          const duplicate = await InventoryBatch.findOne({
+            medicineId: batch.medicineId,
+            batchNumber: cleanBatchNumber,
+            _id: { $ne: batch._id },
+          })
+            .session(session)
+            .lean();
+          if (duplicate) {
+            throw new ApiError(
+              409,
+              'DUPLICATE_BATCH_NUMBER',
+              `Batch number "${cleanBatchNumber}" is already assigned to another batch of this medicine.`
+            );
+          }
+          batch.batchNumber = cleanBatchNumber;
+        }
+      }
+
+      // Validate & update expiryDate if provided
+      let resolvedExpiryDate = previousExpiryDate;
+      if (payload.expiryDate !== undefined) {
+        const parsedExp = new Date(payload.expiryDate);
+        if (Number.isNaN(parsedExp.getTime())) {
+          throw new ApiError(400, 'INVALID_EXPIRY_DATE', 'Expiry date must be a valid calendar date.');
+        }
+        resolvedExpiryDate = parsedExp;
+        batch.expiryDate = parsedExp;
+      }
+
+      // Validate & update manufactureDate if provided
+      let resolvedMfgDate = previousManufactureDate;
+      if (payload.manufactureDate !== undefined) {
+        if (payload.manufactureDate === null || payload.manufactureDate === '') {
+          resolvedMfgDate = null;
+          batch.manufactureDate = null;
+        } else {
+          const parsedMfg = new Date(payload.manufactureDate);
+          if (Number.isNaN(parsedMfg.getTime())) {
+            throw new ApiError(400, 'INVALID_MANUFACTURE_DATE', 'Manufacture date must be a valid calendar date.');
+          }
+          resolvedMfgDate = parsedMfg;
+          batch.manufactureDate = parsedMfg;
+        }
+      }
+
+      if (resolvedMfgDate && resolvedExpiryDate && resolvedMfgDate >= resolvedExpiryDate) {
+        throw new ApiError(
+          400,
+          'INVALID_BATCH_DATES',
+          'Manufacture date must be earlier than expiry date.'
+        );
+      }
+
+      // Preserve purchase/selling prices unless explicitly provided
+      const incomingCost =
+        payload.unitCost !== undefined
+          ? payload.unitCost
+          : payload.purchaseCost !== undefined
+            ? payload.purchaseCost
+            : undefined;
+      if (incomingCost !== undefined) {
+        batch.unitCost = roundMoney(incomingCost);
+      }
+
+      if (payload.sellingPrice !== undefined) {
+        batch.sellingPrice =
+          payload.sellingPrice === null || payload.sellingPrice === ''
+            ? null
+            : roundMoney(payload.sellingPrice);
+      }
+
+      // Preserve supplier unless explicitly provided
+      if (payload.supplierId !== undefined) {
+        if (payload.supplierId === null || payload.supplierId === '') {
+          batch.supplierId = null;
+        } else {
+          const supplierExists = await Supplier.findById(payload.supplierId).session(session).lean();
+          if (!supplierExists) {
+            throw new ApiError(404, 'SUPPLIER_NOT_FOUND', 'Selected supplier was not found.');
+          }
+          batch.supplierId = supplierExists._id;
+        }
+      }
+
+      if (payload.branch !== undefined) {
+        batch.branch = String(payload.branch || '').trim();
+      }
+
+      // Preserve stock quantity unless explicitly edited; if edited, record immutable ADJUSTMENT ledger entry
+      let quantityDelta = 0;
+      if (payload.remainingQuantity !== undefined) {
+        const nextQty = Number(payload.remainingQuantity);
+        if (!Number.isInteger(nextQty) || nextQty < 0) {
+          throw new ApiError(400, 'INVALID_QUANTITY', 'Remaining quantity must be a whole number >= 0.');
+        }
+        quantityDelta = nextQty - previousRemainingQuantity;
+        if (quantityDelta !== 0) {
+          batch.remainingQuantity = nextQty;
+          if (nextQty > batch.initialQuantity) {
+            batch.initialQuantity = nextQty;
+          }
+          const bucket = getDateBucket(now);
+          const compact = formatCompactDate(now);
+          const seq = await getNextSequence(`stocktx:${bucket}`, session);
+          const txNumber = `STK-${compact}-${String(seq).padStart(4, '0')}`;
+          await StockTransaction.create(
+            [
+              {
+                transactionNumber: txNumber,
+                medicineId: batch.medicineId,
+                batchId: batch._id,
+                transactionType: 'ADJUSTMENT',
+                quantityChange: quantityDelta,
+                previousQuantity: previousRemainingQuantity,
+                newQuantity: nextQty,
+                unitCostSnapshot: batch.unitCost,
+                sellingPriceSnapshot: batch.sellingPrice ?? med?.sellingPrice ?? 0,
+                batchNumberSnapshot: batch.batchNumber,
+                referenceType: 'ManualAdjustment',
+                referenceId: String(batch._id),
+                referenceNumber: batch.batchNumber,
+                reason:
+                  String(payload.reason || '').trim() ||
+                  `Admin batch edit quantity adjustment (${previousRemainingQuantity} -> ${nextQty})`,
+                responsibleUserId: actor._id,
+                occurredAt: now,
+              },
+            ],
+            { session }
+          );
+        }
+      }
+
+      // Recalculate batch status & verification state accurately based on updated expiryDate & remainingQuantity
+      if (resolvedExpiryDate) {
+        batch.isVerified = true;
+        batch.verifiedBy = actor._id;
+        batch.verifiedAt = now;
+      }
+
+      if (batch.remainingQuantity <= 0) {
+        batch.status = 'DEPLETED';
+      } else if (batch.status !== 'QUARANTINED') {
+        if (!resolvedExpiryDate) {
+          batch.status = 'UNVERIFIED';
+        } else if (resolvedExpiryDate <= now) {
+          batch.status = 'EXPIRED';
+        } else {
+          batch.status = 'ACTIVE';
+        }
+      }
+
+      await batch.save({ session });
+      updatedBatchId = batch._id;
+
+      auditMetadata = {
+        batchId: String(batch._id),
+        medicineId: String(batch.medicineId),
+        medicineName: med?.medicineName || med?.genericName || 'Unknown Medicine',
+        previousBatchNumber,
+        newBatchNumber: batch.batchNumber,
+        previousExpiryDate: previousExpiryDate ? previousExpiryDate.toISOString() : null,
+        newExpiryDate: batch.expiryDate ? new Date(batch.expiryDate).toISOString() : null,
+        previousUnitCost,
+        newUnitCost: Number(batch.unitCost ?? 0),
+        previousSellingPrice,
+        newSellingPrice:
+          batch.sellingPrice !== null && batch.sellingPrice !== undefined ? Number(batch.sellingPrice) : null,
+        previousRemainingQuantity,
+        newRemainingQuantity: Number(batch.remainingQuantity ?? 0),
+        quantityDelta,
+        previousSupplierId,
+        newSupplierId: batch.supplierId ? String(batch.supplierId) : null,
+        updatedBy: actor?.displayName || actor?.username || String(actor?._id || ''),
+        updatedAt: now.toISOString(),
+        reason: String(payload.reason || '').trim() || 'Admin batch update',
+      };
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'BATCH_UPDATED',
+    entityType: 'InventoryBatch',
+    entityId: updatedBatchId,
+    metadata: auditMetadata,
+    reqMeta,
+  });
+
+  emitEvent('stock:updated', {
+    action: 'BATCH_UPDATED',
+    batchId: String(updatedBatchId),
+    medicineId: auditMetadata?.medicineId || null,
+  });
+
+  const [freshBatch, settings] = await Promise.all([
+    InventoryBatch.findById(updatedBatchId)
+      .populate('medicineId', 'sku medicineName genericName brandName strength unit sellingPrice reorderLevel')
+      .populate('supplierId', 'name supplierCode')
+      .lean(),
+    getOrCreateGlobalSettings(),
+  ]);
+
+  const now = new Date();
+  const nearExpiryThreshold = new Date(
+    now.getTime() + Number(settings?.expiryAlertDays || 60) * 24 * 60 * 60 * 1000
+  );
+  const exp = freshBatch?.expiryDate ? new Date(freshBatch.expiryDate) : null;
+  const isUnverified = !exp || freshBatch.status === 'UNVERIFIED' || freshBatch.isVerified === false;
+  const isExpired = !isUnverified && (freshBatch.status === 'EXPIRED' || exp <= now);
+  const isNearExpiry =
+    !isUnverified && !isExpired && Number(freshBatch.remainingQuantity || 0) > 0 && exp <= nearExpiryThreshold;
+  const daysToExpiry = exp ? Math.ceil((exp.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)) : null;
+
+  return {
+    ...freshBatch,
+    isUnverified,
+    isExpired,
+    isNearExpiry,
+    daysToExpiry,
+  };
 };
 
 export const addDirectStockBatch = async (payload, actor, reqMeta = {}) => {
@@ -2263,8 +2689,16 @@ export const dispensePrescription = async (
         }
 
         let remainingToTake = qtyToDispense;
+        let allocSeq = 0;
+        const allocGroupId = `RX:${rx._id.toString()}:${med._id.toString()}`;
+        const lockedUnitSellPrice = roundMoney(
+          item.unitPriceSnapshot > 0
+            ? item.unitPriceSnapshot
+            : candidateBatches[0]?.sellingPrice ?? med.sellingPrice ?? 0
+        );
         for (const batch of candidateBatches) {
           if (remainingToTake <= 0) break;
+          allocSeq += 1;
           const take = Math.min(remainingToTake, batch.remainingQuantity);
           const prevQty = batch.remainingQuantity;
           const nextQty = prevQty - take;
@@ -2292,6 +2726,12 @@ export const dispensePrescription = async (
             );
           }
 
+          const hasRecordedBatchCost =
+            batch.unitCost !== null &&
+            batch.unitCost !== undefined &&
+            Number.isFinite(Number(batch.unitCost)) &&
+            (Number(batch.unitCost) > 0 || Boolean(batch.purchaseId));
+
           await createLedgerEntry(
             {
               medicineId: med._id,
@@ -2300,8 +2740,16 @@ export const dispensePrescription = async (
               previousQuantity: prevQty,
               quantityChange: -take,
               newQuantity: nextQty,
-              unitCostSnapshot: batch.unitCost,
-              sellingPriceSnapshot: batch.sellingPrice ?? med.sellingPrice,
+              unitCostSnapshot: hasRecordedBatchCost ? roundMoney(batch.unitCost) : null,
+              costDataStatus: hasRecordedBatchCost ? 'RECORDED' : 'MISSING',
+              sellingPriceSnapshot:
+                item.unitPriceSnapshot > 0
+                  ? roundMoney(item.unitPriceSnapshot)
+                  : roundMoney(batch.sellingPrice ?? med.sellingPrice ?? lockedUnitSellPrice),
+              batchNumberSnapshot: batch.batchNumber || '',
+              branch: (batch.branch || '').trim() || 'Main Clinic',
+              allocationGroupId: allocGroupId,
+              allocationSequence: allocSeq,
               referenceType: 'Prescription',
               referenceId: rx._id.toString(),
               referenceNumber: rx.prescriptionNumber,
@@ -2802,98 +3250,135 @@ const inferInventoryColFmt = (col) => {
   return null;
 };
 
-export const generateInventoryReportPdfBuffer = async (report) => {
+export const generateInventoryReportPdfBuffer = async (report, options = {}) => {
   const settings = await getOrCreateGlobalSettings();
-  const periodStr = `${report.dateRange?.startDate || 'All'} to ${report.dateRange?.endDate || 'Present'}`;
+  const clinicName = settings.clinicNameEn || 'Bethzatha Medium Clinic';
+  const currency = report.currency || settings.currency || 'ETB';
+  const tz = settings.timezone || 'Africa/Addis_Ababa';
   const columns = Array.isArray(report.columns) ? report.columns : [];
   const rows = Array.isArray(report.rows) ? report.rows : [];
+  const defaultLayout = columns.length > 7 ? 'landscape' : 'portrait';
+  const orientation = resolveOrientation(options.orientation, defaultLayout);
+  const preparedBy = options.preparedBy || '';
+  const reportTitle = report.title || 'Pharmacy & Inventory Financial Report';
+  const generatedAt = report.generatedAt || new Date();
+  const dateWindow = {
+    startDate: report.dateRange?.startDate || null,
+    endDate: report.dateRange?.endDate || null,
+    preset: report.dateRange?.startDate ? 'CUSTOM_RANGE' : 'ALL',
+    timezone: tz,
+  };
 
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({
-      size: 'A4',
-      layout: 'landscape',
-      margin: 34,
-      bufferPages: true,
-      info: {
-        Title: `${settings.clinicNameEn || 'Bethzatha Medium Clinic'} — ${report.title || 'Inventory Report'}`,
-        Author: settings.clinicNameEn || 'Bethzatha Medium Clinic',
-      },
-    });
-    const chunks = [];
-    doc.on('data', (c) => chunks.push(c));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', reject);
+  const { doc, finalizeToBuffer } = createA4PdfDocument({
+    orientation,
+    title: `${clinicName} — ${reportTitle}`,
+    author: clinicName,
+    subject: `Pharmacy Report (${report.type || 'REPORT'})`,
+  });
 
-    drawClinicPdfHeader(doc, {
-      clinicName: settings.clinicNameEn || 'BETHZATHA MEDIUM CLINIC',
-      address: settings.address || '',
-      phone: settings.phone || '',
-      email: settings.email || '',
-      title: String(report.title || 'PHARMACY & INVENTORY REPORT').toUpperCase(),
-      subtitle: `Inventory Export (${report.type || 'REPORT'}) · ${rows.length} record(s)`,
-      metaRight: [
-        `Period: ${periodStr}`,
-        `Currency: ${report.currency || settings.currency || 'ETB'}`,
-        `Generated: ${new Date(report.generatedAt || Date.now()).toLocaleString()}`,
-      ],
-      compact: true,
-    });
+  const accentTone =
+    report.type === 'MEDICINE_SALES'
+      ? 'green'
+      : ['PURCHASES', 'LOW_STOCK', 'NEAR_EXPIRY'].includes(report.type)
+        ? 'orange'
+        : ['EXPIRED_STOCK', 'DAMAGED_STOCK', 'OUT_OF_STOCK'].includes(report.type)
+          ? 'red'
+          : 'blue';
 
-    const summaryEntries = Object.entries(report.summary || {}).map(([k, v]) => [
-      k.replace(/([A-Z])/g, ' $1').replace(/^./, (s) => s.toUpperCase()).trim(),
-      typeof v === 'number'
-        ? /(cost|value|sales|revenue|profit)/i.test(k)
-          ? `${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${report.currency || settings.currency || 'ETB'}`
-          : v.toLocaleString('en-US')
-        : String(v ?? '—'),
-    ]);
+  drawA4ClinicHeader(doc, {
+    clinicInfo: settings,
+    reportTitle,
+    subtitle: `Inventory & Pharmacy Financial Export (${report.type || 'REPORT'}) · ${rows.length} record(s)`,
+    dateWindow,
+    branch: 'Main Clinic',
+    generatedAt,
+    preparedBy,
+    accentTone,
+  });
 
-    if (summaryEntries.length > 0) {
-      drawPdfInfoCard(doc, summaryEntries, {
-        columns: Math.min(4, Math.max(1, summaryEntries.length)),
-        bg: CLINIC_PDF_COLORS.softTeal,
-        border: CLINIC_PDF_COLORS.teal,
-        fontSize: 8.2,
-      });
-    }
+  const kpiCards = Object.entries(report.summary || {}).map(([k, v]) => {
+    const label = k
+      .replace(/([A-Z])/g, ' $1')
+      .replace(/^./, (s) => s.toUpperCase())
+      .trim();
+    const isMoney = /(cost|value|sales|revenue|profit)/i.test(k);
+    const tone = /(revenue|sales|profit|collected)/i.test(k)
+      ? 'green'
+      : /(cost|purchase)/i.test(k)
+        ? 'orange'
+        : /(expired|damaged|out)/i.test(k)
+          ? 'red'
+          : 'blue';
+    return {
+      label,
+      value:
+        typeof v === 'number'
+          ? isMoney
+            ? fmtEtb(v, currency)
+            : v.toLocaleString('en-US')
+          : String(v ?? '—'),
+      tone,
+      highlight: /(revenue|collected|totalCostValue)/i.test(k),
+    };
+  });
+  if (kpiCards.length > 0) {
+    drawA4KpiSummaryGrid(doc, kpiCards);
+  }
 
-    const formattedRows = rows.map((r) => {
-      const out = { ...r };
-      columns.forEach((c) => {
-        const fmt = inferInventoryColFmt(c);
-        if (fmt === '#,##0.00' && r[c.key] !== null && r[c.key] !== undefined && Number.isFinite(Number(r[c.key]))) {
-          out[c.key] = Number(r[c.key]).toLocaleString('en-US', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          });
-        } else if (fmt === '#,##0' && r[c.key] !== null && r[c.key] !== undefined && Number.isFinite(Number(r[c.key]))) {
-          out[c.key] = Number(r[c.key]).toLocaleString('en-US');
-        }
-      });
-      return out;
-    });
+  drawA4SectionTitle(doc, `${reportTitle} — Details`, {
+    tone: accentTone,
+    badge: `${rows.length} Record(s)`,
+  });
 
-    drawPdfTable(doc, {
-      columns: columns.map((c) => ({
+  drawA4TransactionTable(doc, {
+    columns: columns.map((c) => {
+      const fmt = inferInventoryColFmt(c);
+      const keyLower = String(c.key || '').toLowerCase();
+      return {
         key: c.key,
         label: c.label,
-        flex: Math.max(0.7, (Number(c.width) || 16) / 14),
-        align: inferInventoryColFmt(c) ? 'right' : 'left',
-        bold: c.key === 'medicine' || c.key === 'sku' || c.key === 'invoiceNumber' || c.key === 'purchaseNumber',
-      })),
-      rows: formattedRows,
-      headerBg: CLINIC_PDF_COLORS.navy,
-      fontSize: 7.8,
-      headerFontSize: 7.8,
-      emptyMessage: 'No pharmacy inventory records match the selected criteria.',
-    });
-
-    attachPdfFooters(doc, {
-      clinicName: settings.clinicNameEn || 'Bethzatha Medium Clinic',
-      label: report.title || 'Pharmacy & Inventory Report',
-    });
-    doc.end();
+        flex: Math.max(0.75, (Number(c.width) || 16) / 14),
+        align: fmt ? 'right' : 'left',
+        bold: ['medicine', 'sku', 'invoiceNumber', 'purchaseNumber', 'transactionNumber'].includes(c.key),
+        badge: keyLower === 'status',
+        render: (r) => {
+          const val = r[c.key];
+          if (keyLower === 'status') {
+            return { text: String(val ?? '—'), tone: getStatusTone(val), badge: true };
+          }
+          if (fmt === '#,##0.00' && val !== null && val !== undefined && Number.isFinite(Number(val))) {
+            const tone = /(revenue|paid|selling|sales)/.test(keyLower)
+              ? 'green'
+              : /(cost|purchase)/.test(keyLower)
+                ? 'orange'
+                : 'blue';
+            return { text: fmtA4Num(val), tone, bold: true };
+          }
+          if (fmt === '#,##0' && val !== null && val !== undefined && Number.isFinite(Number(val))) {
+            return { text: Number(val).toLocaleString('en-US'), bold: true };
+          }
+          return String(val ?? '—');
+        },
+      };
+    }),
+    rows,
+    emptyMessage: 'No pharmacy inventory records match the selected criteria.',
+    continuation: {
+      clinicName,
+      reportTitle,
+      periodStr: dateWindow.startDate ? `${dateWindow.startDate} to ${dateWindow.endDate || 'Present'}` : 'All Time',
+    },
   });
+
+  attachA4Footers(doc, {
+    clinicName,
+    reportTitle,
+    generatedAt,
+    timezone: tz,
+    preparedBy,
+  });
+
+  return finalizeToBuffer();
 };
 
 export const generateInventoryReportExcelBuffer = async (report) => {
@@ -3092,8 +3577,12 @@ const computeBatchProfitRows = async ({
     const qty = Math.abs(Number(tx.quantityChange || 0));
     if (qty <= 0) continue;
 
-    // Crucial: actual batch purchase cost from InventoryBatch (fallback only to tx snapshot)
-    const batchUnitCost = roundMoney(tx.batchId?.unitCost ?? tx.unitCostSnapshot ?? 0);
+    // Crucial: immutable transaction purchase cost snapshot FIRST (never retroactively changed by current prices)
+    const batchUnitCost = roundMoney(
+      tx.unitCostSnapshot !== null && tx.unitCostSnapshot !== undefined
+        ? tx.unitCostSnapshot
+        : tx.batchId?.unitCost ?? 0
+    );
     const unitSellingPrice = roundMoney(tx.sellingPriceSnapshot ?? tx.batchId?.sellingPrice ?? med.sellingPrice ?? 0);
 
     const grossSelling = roundMoney(qty * unitSellingPrice);
@@ -3624,8 +4113,11 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
         }
 
         let remainingToTake = d.quantity;
+        let allocSeq = 0;
+        const allocGroupId = `WI:${invoice._id.toString()}:${med._id.toString()}`;
         for (const batch of candidateBatches) {
           if (remainingToTake <= 0) break;
+          allocSeq += 1;
           const take = Math.min(batch.remainingQuantity, remainingToTake);
           const updatedBatch = await InventoryBatch.findOneAndUpdate(
             {
@@ -3644,6 +4136,12 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
             throw new ApiError(409, 'STOCK_CONCURRENCY_CONFLICT', 'Concurrent stock deduction detected. Please retry.');
           }
 
+          const hasRecordedBatchCost =
+            batch.unitCost !== null &&
+            batch.unitCost !== undefined &&
+            Number.isFinite(Number(batch.unitCost)) &&
+            (Number(batch.unitCost) > 0 || Boolean(batch.purchaseId));
+
           await createLedgerEntry(
             {
               medicineId: med._id,
@@ -3652,8 +4150,13 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
               previousQuantity: batch.remainingQuantity,
               quantityChange: -take,
               newQuantity: updatedBatch.remainingQuantity,
-              unitCostSnapshot: batch.unitCost || 0,
+              unitCostSnapshot: hasRecordedBatchCost ? roundMoney(batch.unitCost) : null,
+              costDataStatus: hasRecordedBatchCost ? 'RECORDED' : 'MISSING',
               sellingPriceSnapshot: d.unitPrice,
+              batchNumberSnapshot: batch.batchNumber || '',
+              branch: (batch.branch || '').trim() || 'Main Clinic',
+              allocationGroupId: allocGroupId,
+              allocationSequence: allocSeq,
               referenceType: 'WalkInSale',
               referenceId: invoice._id.toString(),
               referenceNumber: invoiceNumber,

@@ -12,6 +12,7 @@ import {
   ShoppingBag,
   CalendarClock,
   ShieldCheck,
+  BedDouble,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
@@ -27,6 +28,7 @@ const StockViewPage = lazy(() => import('../reception/StockViewPage'));
 const DispensingPage = lazy(() => import('../reception/DispensingPage'));
 const WalkInPharmacyPosPage = lazy(() => import('../reception/WalkInPharmacyPosPage'));
 const AppointmentsPage = lazy(() => import('../reception/AppointmentsPage'));
+const AdmissionsDashboardPage = lazy(() => import('../common/AdmissionsDashboardPage'));
 const AdvancedSearchPage = lazy(() => import('../common/AdvancedSearchPage'));
 const RolePatientDetailPage = lazy(() => import('../common/RolePatientDetailPage'));
 
@@ -54,6 +56,7 @@ export default function ReceptionDashboardShell() {
     { group: 'Patient Front Desk', to: '/reception/queue', label: t('nav.queue'), icon: ListOrdered },
     { group: 'Patient Front Desk', to: '/reception/appointments', label: t('nav.appointments'), icon: CalendarClock },
     { group: 'Cashier & Pharmacy', to: '/reception/cashier', label: t('nav.cashier'), icon: Receipt },
+    { group: 'Cashier & Pharmacy', to: '/reception/admissions', label: 'Clinic Admissions & Beds', icon: BedDouble },
     { group: 'Cashier & Pharmacy', to: '/reception/dispensing', label: t('nav.dispensing'), icon: Pill },
     { group: 'Cashier & Pharmacy', to: '/reception/pharmacy-pos', label: 'Pharmacy POS / Walk-In', icon: ShoppingBag },
     { group: 'Cashier & Pharmacy', to: '/reception/stock', label: t('nav.stockView'), icon: PackageSearch },
@@ -78,6 +81,7 @@ export default function ReceptionDashboardShell() {
         <Route path="dispensing" element={<DispensingPage />} />
         <Route path="pharmacy-pos" element={<WalkInPharmacyPosPage />} />
         <Route path="appointments" element={<AppointmentsPage />} />
+        <Route path="admissions" element={<AdmissionsDashboardPage />} />
         <Route path="search" element={<AdvancedSearchPage />} />
         <Route path="search/:patientId" element={<RolePatientDetailPage />} />
         <Route

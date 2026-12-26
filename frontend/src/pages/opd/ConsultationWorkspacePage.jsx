@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -26,6 +26,9 @@ import {
   Users,
   Eye,
   X,
+  BedDouble,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   GlassPanel,
@@ -41,6 +44,7 @@ import { opdService } from '../../services/opd.service';
 import { receptionService } from '../../services/reception.service';
 import { transferService } from '../../services/transfer.service';
 import TransferReasonHighlight from '../../components/common/TransferReasonHighlight';
+import RecipientSelect from '../../components/common/RecipientSelect';
 import LabTestSelector from '../../components/opd/LabTestSelector';
 import { labService } from '../../services/lab.service';
 import { useSocket } from '../../context/SocketContext';
@@ -53,6 +57,11 @@ import PageContent from '../../components/layout/PageContent';
 import PatientHistoryModal from '../../components/common/PatientHistoryModal';
 import OpdSectionPreviewModal from '../../components/opd/OpdSectionPreviewModal';
 import PosPrescriptionPanel from '../../components/opd/PosPrescriptionPanel';
+import ClinicAdmissionTab from '../../components/opd/ClinicAdmissionTab';
+import AutosaveStatusIndicator from '../../components/opd/AutosaveStatusIndicator';
+import { useConsultationAutosave } from '../../hooks/useConsultationAutosave';
+
+const OpdUltrasoundPage = lazy(() => import('./OpdUltrasoundPage'));
 import {
   DOSAGE_OPTIONS,
   FREQUENCY_OPTIONS,
@@ -84,6 +93,9 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   const [stockMedicines, setStockMedicines] = useState([]);
 
   const [tab, setTab] = useState(initialTab);
+  const [ultrasoundActivated, setUltrasoundActivated] = useState(initialTab === 'ultrasound');
+  const [embeddedUsTarget, setEmbeddedUsTarget] = useState({ requestId: '', reportId: '' });
+  const [mobileTabsExpanded, setMobileTabsExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -131,11 +143,29 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
     reason: 'Required payment for ordered clinic services',
     amount: '',
   });
+  const [returnRecipient, setReturnRecipient] = useState({
+    value: '',
+    mode: 'RETURN_TO_SENDER',
+    userId: null,
+    label: '',
+  });
 
   // Investigation request form
   const [selectedTestIds, setSelectedTestIds] = useState([]);
   const [labPriority, setLabPriority] = useState('ROUTINE');
   const [labNotes, setLabNotes] = useState('');
+  const [labRecipient, setLabRecipient] = useState({
+    value: '',
+    mode: 'ALL_LAB',
+    userId: null,
+    label: '',
+  });
+  const [usRecipient, setUsRecipient] = useState({
+    value: '',
+    mode: 'DEFAULT_ADMIN',
+    userId: null,
+    label: '',
+  });
   const [usRequestForm, setUsRequestForm] = useState({
     examinationType: 'Abdominal Ultrasound',
     clinicalIndication: '',
@@ -167,16 +197,39 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   const [handoffBanner, setHandoffBanner] = useState(() => location.state?.handoffBanner || null);
   const [visitTransfer, setVisitTransfer] = useState(null);
   const lastLoadedDraftVisitRef = useRef(null);
+  const hydratedDraftVisitRef = useRef('');
+  const [admissionDraft, setAdmissionDraft] = useState(null);
   const workspaceSeqRef = useRef(0);
   const activeVisitIdRef = useRef('');
   const medSearchInputRef = useRef(null);
   const [rxItems, setRxItems] = useState(() => [createEmptyRxItem()]);
 
+  const autosave = useConsultationAutosave({
+    visitId: activeVisit?._id || '',
+    patientId: activeVisit?.patientId?._id || activeVisit?.patientId || null,
+    consultationId: consultationDoc?._id || null,
+    activeTab: tab,
+    debounceMs: 900,
+    enabled: Boolean(activeVisit?._id),
+  });
+
+  const handleSwitchTab = useCallback(
+    (nextTab) => {
+      autosave.flush();
+      setTab(nextTab);
+      setMobileTabsExpanded(false);
+    },
+    [autosave]
+  );
+
   // Immediately clear stale patient/visit state whenever the target visitId changes
   useEffect(() => {
     const nextVid = visitId ? String(visitId) : '';
     if (activeVisitIdRef.current && activeVisitIdRef.current !== nextVid) {
+      autosave.flush({ overrideVisitId: activeVisitIdRef.current });
       activeVisitIdRef.current = '';
+      hydratedDraftVisitRef.current = '';
+      setAdmissionDraft(null);
       setActiveVisit(null);
       setVisitTransfer(null);
       setHistoryData(null);
@@ -201,6 +254,8 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       setRxReviewOpen(false);
       setHistoryPopupOpen(false);
       setActivePreviewSection(null);
+      setUltrasoundActivated(false);
+      setEmbeddedUsTarget({ requestId: '', reportId: '' });
       setFeedback(null);
     }
   }, [visitId]);
@@ -208,7 +263,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   useEffect(() => {
     const queryTab = searchParams.get('tab');
     const labReqIdParam = searchParams.get('labRequestId');
-    if (['vitals', 'consultation', 'investigations', 'results', 'prescription', 'history'].includes(queryTab)) {
+    if (['vitals', 'consultation', 'ultrasound', 'investigations', 'results', 'prescription', 'admission', 'history'].includes(queryTab)) {
       setTab(queryTab);
     } else if (labReqIdParam) {
       setTab('results');
@@ -216,6 +271,12 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       setTab(initialTab);
     }
   }, [initialTab, searchParams]);
+
+  useEffect(() => {
+    if (tab === 'ultrasound') {
+      setUltrasoundActivated(true);
+    }
+  }, [tab]);
 
   const loadWorkspace = useCallback(async () => {
     const seq = ++workspaceSeqRef.current;
@@ -263,8 +324,10 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       }
 
       const targetPatientId = String(targetVisit.patientId?._id || targetVisit.patientId || '');
-      const [hist, visitLabResultOutcome, visitUsOutcome, rxDraft] = await Promise.all([
-        opdService.getPatientClinicalHistory(targetPatientId),
+      const [hist, visitLabResultOutcome, visitUsOutcome, rxDraft, wsDraft] = await Promise.all([
+        targetPatientId
+          ? Promise.resolve(opdService.getPatientClinicalHistory(targetPatientId)).catch(() => null)
+          : Promise.resolve(null),
         Promise.resolve(opdService.getVisitLabResults(targetVisit._id))
           .then((rows) => ({ ok: true, rows: rows || [] }))
           .catch((err) => ({
@@ -277,6 +340,9 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
           : Promise.resolve([]),
         typeof opdService.getPrescriptionDraft === 'function'
           ? Promise.resolve(opdService.getPrescriptionDraft(targetVisit._id)).catch(() => null)
+          : Promise.resolve(null),
+        typeof opdService.getWorkspaceDraft === 'function'
+          ? Promise.resolve(opdService.getWorkspaceDraft(targetVisit._id)).catch(() => null)
           : Promise.resolve(null),
       ]);
       if (seq !== workspaceSeqRef.current) return;
@@ -307,45 +373,200 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
 
       const isVisitSwitch = lastLoadedDraftVisitRef.current !== targetVisit._id;
       lastLoadedDraftVisitRef.current = targetVisit._id;
-      if (rxDraft?.draftItems?.length > 0 && isVisitSwitch) {
-        setRxMode(rxDraft.prescriptionMethod === 'EXTERNAL_MANUAL' ? 'EXTERNAL_MANUAL' : 'CLINIC_PHARMACY');
-        setRxNotes(rxDraft.clinicalNotes || '');
-        setRxItems(
-          rxDraft.draftItems.map((it) => {
-            const matched = findCatalogMedicine(it, stockRes?.items || []);
-            const restoredDosage = it.dosage || '';
-            const restoredFreq = it.frequency || '';
-            const restoredDur = it.durationDays ?? 5;
-            return {
-              ...createEmptyRxItem(),
-              ...it,
-              medicineId: it.medicineId ? String(it.medicineId) : matched ? String(matched._id) : '',
-              medicineName: it.medicineName || matched?.medicineName || `${matched?.genericName || ''} ${matched?.strength || ''}`.trim(),
-              strength: it.strength || matched?.strength || '',
-              dosageForm: it.dosageForm || matched?.dosageForm || '',
-              dosage: restoredDosage,
-              dosageCustomMode: Boolean(restoredDosage && !DOSAGE_OPTIONS.includes(restoredDosage)),
-              frequency: restoredFreq,
-              frequencyCustomMode: Boolean(restoredFreq && !FREQUENCY_OPTIONS.includes(restoredFreq)),
-              durationDays: restoredDur,
-              durationCustomMode: Boolean(restoredDur && !DURATION_OPTIONS.includes(Number(restoredDur))),
-              quantity: it.quantity ?? 1,
-              route: it.route || 'ORAL',
-            };
-          })
-        );
-        setRxDraftSavedAt(rxDraft.updatedAt || rxDraft.createdAt || new Date().toISOString());
-      } else if (isVisitSwitch && !rxDraft) {
-        setRxDraftSavedAt(null);
+
+      // Helper to restore normalized prescription items from either workspace draft or legacy Prescription draft
+      const mapDraftRxItems = (items = []) =>
+        items.map((it) => {
+          const matched = findCatalogMedicine(it, stockRes?.items || []);
+          const restoredDosage = it.dosage || '';
+          const restoredFreq = it.frequency || '';
+          const restoredDur = it.durationDays ?? 5;
+          return {
+            ...createEmptyRxItem(),
+            ...it,
+            medicineId: it.medicineId ? String(it.medicineId) : matched ? String(matched._id) : '',
+            medicineName:
+              it.medicineName ||
+              matched?.medicineName ||
+              `${matched?.genericName || ''} ${matched?.strength || ''}`.trim(),
+            strength: it.strength || matched?.strength || '',
+            dosageForm: it.dosageForm || matched?.dosageForm || '',
+            dosage: restoredDosage,
+            dosageCustomMode: Boolean(restoredDosage && !DOSAGE_OPTIONS.includes(restoredDosage)),
+            frequency: restoredFreq,
+            frequencyCustomMode: Boolean(restoredFreq && !FREQUENCY_OPTIONS.includes(restoredFreq)),
+            durationDays: restoredDur,
+            durationCustomMode: Boolean(restoredDur && !DURATION_OPTIONS.includes(Number(restoredDur))),
+            quantity: it.quantity ?? 1,
+            route: it.route || 'ORAL',
+          };
+        });
+
+      const wsRxUpdatedMs = wsDraft?.sectionUpdatedAt?.prescription
+        ? new Date(wsDraft.sectionUpdatedAt.prescription).getTime()
+        : 0;
+      const legacyRxUpdatedMs = rxDraft?.updatedAt ? new Date(rxDraft.updatedAt).getTime() : 0;
+
+      if (isVisitSwitch) {
+        if (wsDraft?.prescription && wsRxUpdatedMs >= legacyRxUpdatedMs) {
+          const pMode = wsDraft.prescription.rxMode === 'EXTERNAL_MANUAL' ? 'EXTERNAL_MANUAL' : 'CLINIC_PHARMACY';
+          const pNotes = wsDraft.prescription.rxNotes || '';
+          const pItems =
+            Array.isArray(wsDraft.prescription.rxItems) && wsDraft.prescription.rxItems.length > 0
+              ? mapDraftRxItems(wsDraft.prescription.rxItems)
+              : [createEmptyRxItem()];
+          setRxMode(pMode);
+          setRxNotes(pNotes);
+          setRxItems(pItems);
+          setRxDraftSavedAt(wsDraft.sectionUpdatedAt?.prescription || wsDraft.lastSavedAt || new Date().toISOString());
+          autosave.seedSectionBaseline('prescription', { rxMode: pMode, rxNotes: pNotes, rxItems: pItems }, targetVisit._id);
+        } else if (rxDraft?.draftItems?.length > 0) {
+          const pMode = rxDraft.prescriptionMethod === 'EXTERNAL_MANUAL' ? 'EXTERNAL_MANUAL' : 'CLINIC_PHARMACY';
+          const pNotes = rxDraft.clinicalNotes || '';
+          const pItems = mapDraftRxItems(rxDraft.draftItems);
+          setRxMode(pMode);
+          setRxNotes(pNotes);
+          setRxItems(pItems);
+          setRxDraftSavedAt(rxDraft.updatedAt || rxDraft.createdAt || new Date().toISOString());
+          autosave.seedSectionBaseline('prescription', { rxMode: pMode, rxNotes: pNotes, rxItems: pItems }, targetVisit._id);
+        } else {
+          setRxDraftSavedAt(null);
+          autosave.seedSectionBaseline(
+            'prescription',
+            { rxMode: 'CLINIC_PHARMACY', rxNotes: '', rxItems: [createEmptyRxItem()] },
+            targetVisit._id
+          );
+        }
+
+        // Restore Vital Signs draft
+        if (wsDraft?.vitals) {
+          const v = wsDraft.vitals;
+          const nextVitals = {
+            bloodPressureSystolic: v.bloodPressureSystolic ?? '',
+            bloodPressureDiastolic: v.bloodPressureDiastolic ?? '',
+            temperatureC: v.temperatureC ?? '',
+            weightKg: v.weightKg ?? '',
+            heightCm: v.heightCm ?? '',
+            pulseBpm: v.pulseBpm ?? '',
+            respiratoryRate: v.respiratoryRate ?? '',
+            spo2Percent: v.spo2Percent ?? '',
+            notes: v.notes ?? '',
+          };
+          const nextCustom = Array.isArray(v.customMeasurements) ? v.customMeasurements : [];
+          setVitalsForm(nextVitals);
+          setCustomMeasurements(nextCustom);
+          autosave.seedSectionBaseline('vitals', { ...nextVitals, customMeasurements: nextCustom }, targetVisit._id);
+        } else {
+          autosave.seedSectionBaseline(
+            'vitals',
+            {
+              bloodPressureSystolic: '',
+              bloodPressureDiastolic: '',
+              temperatureC: '',
+              weightKg: '',
+              heightCm: '',
+              pulseBpm: '',
+              respiratoryRate: '',
+              spo2Percent: '',
+              notes: '',
+              customMeasurements: [],
+            },
+            targetVisit._id
+          );
+        }
+
+        // Restore Investigations & Ultrasound Request draft
+        if (wsDraft?.investigations) {
+          const inv = wsDraft.investigations;
+          const nextIds = Array.isArray(inv.selectedTestIds) ? inv.selectedTestIds : [];
+          const nextPri = inv.labPriority || 'ROUTINE';
+          const nextNotes = inv.labNotes || '';
+          const nextLabRec = inv.labRecipient || { mode: 'ALL_LAB', userId: '', value: 'ALL_LAB' };
+          const nextUsForm = inv.usRequestForm || {
+            examinationType: 'Abdominal Ultrasound',
+            clinicalIndication: '',
+            priority: 'ROUTINE',
+          };
+          const nextUsRec = inv.usRecipient || { mode: 'DEFAULT_ADMIN', userId: '', value: 'DEFAULT_ADMIN' };
+          setSelectedTestIds(nextIds);
+          setLabPriority(nextPri);
+          setLabNotes(nextNotes);
+          setLabRecipient(nextLabRec);
+          setUsRequestForm(nextUsForm);
+          setUsRecipient(nextUsRec);
+          autosave.seedSectionBaseline(
+            'investigations',
+            {
+              selectedTestIds: nextIds,
+              labPriority: nextPri,
+              labNotes: nextNotes,
+              labRecipient: nextLabRec,
+              usRequestForm: nextUsForm,
+              usRecipient: nextUsRec,
+            },
+            targetVisit._id
+          );
+        } else {
+          autosave.seedSectionBaseline(
+            'investigations',
+            {
+              selectedTestIds: [],
+              labPriority: 'ROUTINE',
+              labNotes: '',
+              labRecipient,
+              usRequestForm,
+              usRecipient,
+            },
+            targetVisit._id
+          );
+        }
+
+        // Restore Admission draft
+        setAdmissionDraft(wsDraft?.admission || null);
+
+        // Restore Allergy draft if present
+        if (wsDraft?.allergy) {
+          setAllergyForm({
+            allergen: wsDraft.allergy.allergen || '',
+            category: wsDraft.allergy.category || 'MEDICATION',
+            severity: wsDraft.allergy.severity || 'MODERATE',
+            reaction: wsDraft.allergy.reaction || '',
+          });
+        }
       }
 
-      const currentEntry = hist.visitTimeline?.find(
+      const currentEntry = hist?.visitTimeline?.find(
         (entry) => entry.visit._id === targetVisit._id
       );
-      if (currentEntry?.consultation) {
+      const isConsultFinalized = currentEntry?.consultation?.clinicalStatus === 'FINALIZED';
+      const wsConsultUpdatedMs = wsDraft?.sectionUpdatedAt?.consultation
+        ? new Date(wsDraft.sectionUpdatedAt.consultation).getTime()
+        : 0;
+      const dbConsultUpdatedMs = currentEntry?.consultation?.updatedAt
+        ? new Date(currentEntry.consultation.updatedAt).getTime()
+        : 0;
+
+      if (isVisitSwitch && !isConsultFinalized && wsDraft?.consultation && wsConsultUpdatedMs >= dbConsultUpdatedMs) {
+        const dc = wsDraft.consultation;
+        setConsultationDoc(currentEntry?.consultation || null);
+        const nextConsultForm = {
+          chiefComplaint: dc.chiefComplaint ?? targetVisit.chiefComplaint ?? '',
+          historyOfPresentIllness: dc.historyOfPresentIllness ?? '',
+          relevantMedicalHistory: dc.relevantMedicalHistory ?? '',
+          physicalExamination: dc.physicalExamination ?? '',
+          clinicalFindings: dc.clinicalFindings ?? '',
+          assessment: dc.assessment ?? '',
+          treatmentPlan: dc.treatmentPlan ?? '',
+          followUpInstructions: dc.followUpInstructions ?? '',
+        };
+        const nextDiagnoses = Array.isArray(dc.diagnoses) ? dc.diagnoses : [];
+        setConsultForm(nextConsultForm);
+        setDiagnoses(nextDiagnoses);
+        autosave.seedSectionBaseline('consultation', { ...nextConsultForm, diagnoses: nextDiagnoses }, targetVisit._id);
+      } else if (currentEntry?.consultation) {
         const c = currentEntry.consultation;
         setConsultationDoc(c);
-        setConsultForm({
+        const nextConsultForm = {
           chiefComplaint: c.chiefComplaint || '',
           historyOfPresentIllness: c.historyOfPresentIllness || '',
           relevantMedicalHistory: c.relevantMedicalHistory || '',
@@ -354,11 +575,14 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
           assessment: c.assessment || '',
           treatmentPlan: c.treatmentPlan || '',
           followUpInstructions: c.followUpInstructions || '',
-        });
-        setDiagnoses(currentEntry.diagnoses || []);
+        };
+        const nextDiagnoses = currentEntry.diagnoses || [];
+        setConsultForm(nextConsultForm);
+        setDiagnoses(nextDiagnoses);
+        autosave.seedSectionBaseline('consultation', { ...nextConsultForm, diagnoses: nextDiagnoses }, targetVisit._id);
       } else {
         setConsultationDoc(null);
-        setConsultForm({
+        const nextConsultForm = {
           chiefComplaint: targetVisit.chiefComplaint || '',
           historyOfPresentIllness: '',
           relevantMedicalHistory: '',
@@ -367,9 +591,16 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
           assessment: '',
           treatmentPlan: '',
           followUpInstructions: '',
-        });
+        };
+        setConsultForm(nextConsultForm);
         setDiagnoses([]);
+        autosave.seedSectionBaseline('consultation', { ...nextConsultForm, diagnoses: [] }, targetVisit._id);
       }
+
+      if (isVisitSwitch && wsDraft?.lastSavedAt) {
+        autosave.setSavedSnapshot(wsDraft.lastSavedAt, wsDraft.lastSavedSection || '');
+      }
+      hydratedDraftVisitRef.current = String(targetVisit._id);
     } catch (err) {
       setFeedback({
         type: 'danger',
@@ -384,6 +615,53 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   useEffect(() => {
     loadWorkspace();
   }, [loadWorkspace]);
+
+  // Automatic non-finalizing draft saving across every OPD consultation tab
+  const isHydratedForActiveVisit =
+    Boolean(activeVisit?._id) && hydratedDraftVisitRef.current === String(activeVisit._id);
+
+  useEffect(() => {
+    if (!isHydratedForActiveVisit) return;
+    autosave.queueSectionSave('vitals', {
+      ...vitalsForm,
+      customMeasurements,
+    });
+  }, [isHydratedForActiveVisit, vitalsForm, customMeasurements]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isHydratedForActiveVisit || consultationDoc?.clinicalStatus === 'FINALIZED') return;
+    autosave.queueSectionSave('consultation', {
+      ...consultForm,
+      diagnoses,
+    });
+  }, [isHydratedForActiveVisit, consultForm, diagnoses, consultationDoc?.clinicalStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isHydratedForActiveVisit) return;
+    autosave.queueSectionSave('investigations', {
+      selectedTestIds,
+      labPriority,
+      labNotes,
+      labRecipient,
+      usRequestForm,
+      usRecipient,
+    });
+  }, [isHydratedForActiveVisit, selectedTestIds, labPriority, labNotes, labRecipient, usRequestForm, usRecipient]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isHydratedForActiveVisit) return;
+    autosave.queueSectionSave('prescription', {
+      rxMode,
+      rxNotes,
+      rxItems,
+    });
+  }, [isHydratedForActiveVisit, rxMode, rxNotes, rxItems]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isHydratedForActiveVisit || !allergyOpen) return;
+    if (!allergyForm.allergen.trim() && !allergyForm.reaction.trim()) return;
+    autosave.queueSectionSave('allergy', allergyForm);
+  }, [isHydratedForActiveVisit, allergyOpen, allergyForm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const socket = socketCtx?.socket;
@@ -720,6 +998,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         notes: '',
       });
       setCustomMeasurements([]);
+      await autosave.clearSection('vitals', activeVisit._id);
       setFeedback({ type: 'success', message: 'Vital signs saved.' });
       await loadWorkspace();
     } catch (err) {
@@ -744,6 +1023,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         clinicalStatus,
         diagnoses: diagnoses.filter((d) => d.description.trim()),
       });
+      await autosave.clearSection('consultation', activeVisit._id);
       setFeedback({
         type: 'success',
         message:
@@ -800,6 +1080,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       });
       setAllergyOpen(false);
       setAllergyForm({ allergen: '', category: 'MEDICATION', severity: 'MODERATE', reaction: '' });
+      await autosave.clearSection('allergy', activeVisit._id);
       setFeedback({ type: 'success', message: 'Allergy recorded.' });
       await loadWorkspace();
     } catch (err) {
@@ -822,6 +1103,8 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         ...(returnPayForm.amount !== '' && Number(returnPayForm.amount) > 0
           ? { amount: Number(returnPayForm.amount) }
           : {}),
+        ...(returnRecipient.mode ? { recipientMode: returnRecipient.mode } : {}),
+        ...(returnRecipient.userId ? { recipientUserId: returnRecipient.userId } : {}),
       };
       const res = await opdService.returnForPayment(activeVisit._id, payload);
       setReturnPayOpen(false);
@@ -881,10 +1164,13 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         consultationId: consultationDoc?._id || null,
         priority: labPriority,
         clinicalNotes: labNotes,
+        ...(labRecipient.mode ? { recipientMode: labRecipient.mode } : {}),
+        ...(labRecipient.userId ? { recipientUserId: labRecipient.userId } : {}),
         testTypeIds: selectedTestIds,
       });
       setSelectedTestIds([]);
       setLabNotes('');
+      await autosave.clearSection('investigations', activeVisit._id);
       setFeedback({
         type: 'success',
         message: `Investigation ${res.labRequest.requestNumber} for ${orderPatientName} (${orderPatientCode}) sent to Laboratory & Cashier (${res.invoice.invoiceNumber}).`,
@@ -929,8 +1215,11 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         examinationType: usRequestForm.examinationType,
         clinicalIndication: usRequestForm.clinicalIndication.trim(),
         priority: usRequestForm.priority,
+        ...(usRecipient.mode ? { recipientMode: usRecipient.mode } : {}),
+        ...(usRecipient.userId ? { recipientUserId: usRecipient.userId } : {}),
       });
       setUsRequestForm((prev) => ({ ...prev, clinicalIndication: '' }));
+      await autosave.clearSection('investigations', activeVisit._id);
       setFeedback({
         type: 'success',
         message: `Ultrasound request ${res.ultrasoundRequest?.requestNumber || ''} (500.00 ETB) sent directly to Reception Cashier (${res.invoice?.invoiceNumber || ''}) — Patient NOT routed to Laboratory.`,
@@ -963,6 +1252,9 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
     setRxNotes('');
     setRxDraftSavedAt(null);
     setRxIdempotencyKey(`rx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    if (activeVisit?._id) {
+      autosave.clearSection('prescription', activeVisit._id);
+    }
   };
 
   const handleSavePrescriptionDraft = async () => {
@@ -1142,6 +1434,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       setRxDraftSavedAt(null);
       setRxIdempotencyKey(`rx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       setRxItems([createEmptyRxItem()]);
+      await autosave.clearSection('prescription', activeVisit._id);
       if (modeToSubmit === 'EXTERNAL_MANUAL') {
         setLastSavedExternalRx(res.prescription);
         await loadWorkspace();
@@ -1165,6 +1458,31 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
             { label: 'Items', value: `${payloadItems.length}` },
           ],
           dedupeKey: `opd-rx-ext:${res.prescription?._id}`,
+        });
+      } else if (['ADMITTED', 'ADMISSION_PAYMENT_PENDING'].includes(activeVisit?.status)) {
+        // Admitted patients stay in their active inpatient consultation workspace so the doctor can keep managing care & creating additional prescriptions
+        setLastSavedExternalRx(null);
+        await loadWorkspace();
+        setFeedback({
+          type: 'success',
+          message: `Inpatient prescription ${res.prescription.prescriptionNumber} (${payloadItems.length} medicine(s)) linked to this admission and sent to Reception/Pharmacy (${res.invoice?.invoiceNumber || 'Pending payment'}).`,
+        });
+        pushRxToast({
+          type: 'success',
+          title: 'INPATIENT PRESCRIPTION SENT!',
+          message: `${res.prescription.prescriptionNumber} sent to Reception/Pharmacy while patient remains admitted.`,
+          meta: [{ label: 'Items', value: `${payloadItems.length}` }],
+        });
+        showTransferSuccess({
+          title: 'PRESCRIPTION SENT TO PHARMACY SUCCESSFULLY!',
+          description: 'Additional prescription linked to active clinic admission and transferred to Reception/Pharmacy.',
+          meta: [
+            ...(res.prescription?.prescriptionNumber
+              ? [{ label: 'Rx #', value: res.prescription.prescriptionNumber }]
+              : []),
+            { label: 'Items', value: `${payloadItems.length}` },
+          ],
+          dedupeKey: `opd-rx:${res.prescription?._id}`,
         });
       } else {
         const nextBanner = {
@@ -1517,9 +1835,11 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   const tabItems = [
     { key: 'vitals', label: t('opd.tabs.vitals'), icon: Activity },
     { key: 'consultation', label: t('opd.tabs.consultation'), icon: Stethoscope },
+    { key: 'ultrasound', label: 'Ultrasound Examination', icon: ScanLine },
     { key: 'investigations', label: t('opd.tabs.investigations'), icon: FlaskConical },
     { key: 'results', label: t('opd.tabs.labResults'), icon: FileSearch },
     { key: 'prescription', label: t('opd.tabs.prescription'), icon: Pill },
+    { key: 'admission', label: 'Clinic Admission & Bed Assignment', icon: BedDouble },
     { key: 'history', label: t('opd.tabs.history'), icon: History },
   ];
 
@@ -1534,16 +1854,8 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
 
       {/* Visit Switcher + Patient Demographics & Allergies Header */}
       <GlassPanel elevated>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'flex-start',
-            flexWrap: 'wrap',
-            gap: '1rem',
-          }}
-        >
-          <div>
+        <div className="opd-consult-header">
+          <div className="opd-consult-header__identity">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
               <h2 style={{ fontSize: '1.25rem', fontWeight: 800 }}>{p?.fullName}</h2>
               <span className="glass-sidebar__badge">{p?.patientCode}</span>
@@ -1556,6 +1868,13 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                   </span>
                 );
               })()}
+              <AutosaveStatusIndicator
+                status={autosave.status}
+                lastSavedAt={autosave.lastSavedAt}
+                lastSavedSection={autosave.lastSavedSection}
+                errorMessage={autosave.errorMessage}
+                onRetry={autosave.retry}
+              />
             </div>
             <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', marginTop: '0.3rem' }}>
               {p?.sex} · {p?.ageYears != null ? `${p.ageYears} yrs` : ''} · {p?.phone} · {p?.address}
@@ -1595,9 +1914,9 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="opd-consult-header__actions">
             {queueList.length > 1 && (
-              <div style={{ minWidth: '210px' }}>
+              <div className="opd-consult-header__switcher">
                 <GlassSelect
                   aria-label="Switch active visit"
                   value={activeVisit._id}
@@ -1680,45 +1999,76 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
           </div>
         </div>
 
-        {/* Clinical Navigation Tabs */}
-        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', marginTop: '1rem' }}>
+        {/* Clinical Navigation Tabs — Desktop Row */}
+        <div className="opd-tabs-desktop">
           {tabItems.map((item) => {
             const Icon = item.icon;
             return (
-              <span key={item.key} style={{ display: 'contents' }}>
-                {item.key === 'investigations' && (
-                  <GlassButton
-                    size="sm"
-                    variant="secondary"
-                    leftIcon={<ScanLine size={15} />}
-                    onClick={() =>
-                      navigate(
-                        `/opd/ultrasound?patientId=${p?._id || ''}&visitId=${activeVisit._id}`,
-                        {
-                          state: {
-                            from: `${location.pathname}${location.search}`,
-                            patientId: p?._id || '',
-                            visitId: activeVisit._id,
-                          },
-                        }
-                      )
-                    }
-                  >
-                    Ultrasound Examination
-                  </GlassButton>
-                )}
-                <GlassButton
-                  size="sm"
-                  data-opd-tab={item.key}
-                  variant={tab === item.key ? 'primary' : 'secondary'}
-                  leftIcon={<Icon size={15} />}
-                  onClick={() => setTab(item.key)}
-                >
-                  {item.label}
-                </GlassButton>
-              </span>
+              <GlassButton
+                key={item.key}
+                size="sm"
+                data-opd-tab={item.key}
+                variant={tab === item.key ? 'primary' : 'secondary'}
+                leftIcon={<Icon size={15} />}
+                onClick={() => handleSwitchTab(item.key)}
+              >
+                {item.label}
+              </GlassButton>
             );
           })}
+        </div>
+
+        {/* Clinical Navigation — Mobile Compact Dropdown + Expandable 2-Col Grid */}
+        <div className="opd-tabs-mobile" data-testid="opd-mobile-nav">
+          <div className="opd-tabs-mobile__bar">
+            <div className="opd-tabs-mobile__select-wrap">
+              <GlassSelect
+                aria-label="Select OPD Consultation Section"
+                value={tab}
+                onChange={(e) => handleSwitchTab(e.target.value)}
+                options={[
+                  { value: 'vitals', label: `Section: ${t('opd.tabs.vitals')}` },
+                  { value: 'consultation', label: `Section: ${t('opd.tabs.consultation')}` },
+                  { value: 'ultrasound', label: 'Section: Ultrasound Examination' },
+                  { value: 'investigations', label: `Section: ${t('opd.tabs.investigations')}` },
+                  { value: 'results', label: `Section: ${t('opd.tabs.labResults')}` },
+                  { value: 'prescription', label: `Section: ${t('opd.tabs.prescription')}` },
+                  { value: 'admission', label: 'Section: Clinic Admission & Bed Assignment' },
+                  { value: 'history', label: `Section: ${t('opd.tabs.history')}` },
+                ]}
+              />
+            </div>
+            <GlassButton
+              type="button"
+              size="sm"
+              variant="secondary"
+              leftIcon={mobileTabsExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              onClick={() => setMobileTabsExpanded((prev) => !prev)}
+            >
+              {mobileTabsExpanded ? 'Hide' : 'All Tabs'}
+            </GlassButton>
+          </div>
+
+          {mobileTabsExpanded && (
+            <div className="opd-tabs-mobile__grid">
+              {tabItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <GlassButton
+                    key={`mob-${item.key}`}
+                    type="button"
+                    size="sm"
+                    className="opd-tabs-mobile__btn"
+                    variant={tab === item.key ? 'primary' : 'secondary'}
+                    leftIcon={<Icon size={15} />}
+                    onClick={() => handleSwitchTab(item.key)}
+                  >
+                    {item.label}
+                  </GlassButton>
+                );
+              })}
+            </div>
+          )}
         </div>
       </GlassPanel>
 
@@ -1730,13 +2080,50 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         />
       )}
 
+      {/* NATIVE TAB: ULTRASOUND EXAMINATION (Stays mounted once opened to preserve 100% of reporting state across tab switches) */}
+      {ultrasoundActivated && activeVisit && (
+        <div style={{ display: tab === 'ultrasound' ? 'block' : 'none' }}>
+          <Suspense
+            fallback={
+              <GlassPanel>
+                <ClinicLoadingAnimation variant="inline" label="Opening Ultrasound reporting workspace" />
+              </GlassPanel>
+            }
+          >
+            <OpdUltrasoundPage
+              key={activeVisit._id}
+              embedded
+              embeddedPatient={p}
+              embeddedVisit={activeVisit}
+              embeddedUsRequestId={embeddedUsTarget.requestId}
+              embeddedReportId={embeddedUsTarget.reportId}
+              onAutosaveStatusChange={autosave.notifyExternalStatus}
+              onReportSaved={() => {
+                if (typeof opdService.listUltrasoundRequests === 'function') {
+                  opdService
+                    .listUltrasoundRequests({ visitId: activeVisit._id })
+                    .then((reqs) => setVisitUltrasoundRequests(reqs || []))
+                    .catch(() => {});
+                }
+                if (p?._id) {
+                  opdService
+                    .getPatientClinicalHistory(p._id)
+                    .then((hist) => setHistoryData(hist))
+                    .catch(() => {});
+                }
+              }}
+            />
+          </Suspense>
+        </div>
+      )}
+
       {/* TAB 1: VITAL SIGNS */}
       {tab === 'vitals' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
           <GlassPanel>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
-              <h3 style={{ fontSize: '0.98rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                <Activity size={16} /> {t('opd.tabs.vitals')}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.55rem' }}>
+              <h3 style={{ fontSize: '0.95rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Activity size={15} /> {t('opd.tabs.vitals')}
               </h3>
               <GlassButton
                 type="button"
@@ -1749,14 +2136,8 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                 Preview
               </GlassButton>
             </div>
-            <form onSubmit={handleSaveVitals} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
-                  gap: '0.85rem',
-                }}
-              >
+            <form onSubmit={handleSaveVitals} className="bmc-form">
+              <div className="bmc-form-grid bmc-form-grid--vitals">
                 <GlassInput
                   label={t('opd.vitals.bpSystolic')}
                   type="number"
@@ -1810,16 +2191,10 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                 />
               </div>
 
-              {liveBmi && (
-                <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--accent-secondary)' }}>
-                  BMI: {liveBmi} kg/m²
-                </div>
-              )}
-
               {customMeasurements.map((m, idx) => (
                 <div
                   key={idx}
-                  style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 130px), 1fr))', gap: '0.6rem', alignItems: 'end' }}
+                  className="bmc-form-grid bmc-form-grid--auto bmc-form-grid--end"
                 >
                   <GlassInput
                     label="Measurement"
@@ -1866,17 +2241,24 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                 onChange={(e) => setVitalsForm((s) => ({ ...s, notes: e.target.value }))}
               />
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.6rem' }}>
-                <GlassButton
-                  variant="secondary"
-                  size="sm"
-                  leftIcon={<Plus size={14} />}
-                  onClick={() =>
-                    setCustomMeasurements((prev) => [...prev, { label: '', value: '', unit: '' }])
-                  }
-                >
-                  {t('opd.vitals.extraMeasurement')}
-                </GlassButton>
+              <div className="bmc-form-actions bmc-form-actions--between bmc-form-actions--divider">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <GlassButton
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<Plus size={14} />}
+                    onClick={() =>
+                      setCustomMeasurements((prev) => [...prev, { label: '', value: '', unit: '' }])
+                    }
+                  >
+                    {t('opd.vitals.extraMeasurement')}
+                  </GlassButton>
+                  {liveBmi && (
+                    <span className="glass-sidebar__badge" style={{ color: 'var(--accent-secondary)', fontWeight: 800 }}>
+                      BMI: {liveBmi} kg/m²
+                    </span>
+                  )}
+                </div>
                 <GlassButton type="submit" loading={submitting}>
                   {t('opd.vitals.recordVitals')}
                 </GlassButton>
@@ -1936,9 +2318,9 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       {/* TAB 2: CONSULTATION & DIAGNOSES */}
       {tab === 'consultation' && (
         <GlassPanel>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
-            <h3 style={{ fontSize: '0.98rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <Stethoscope size={16} /> {t('opd.tabs.consultation')}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.55rem' }}>
+            <h3 style={{ fontSize: '0.95rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <Stethoscope size={15} /> {t('opd.tabs.consultation')}
             </h3>
             <GlassButton
               type="button"
@@ -1952,7 +2334,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
             </GlassButton>
           </div>
           {isFinalized && (
-            <div style={{ marginBottom: '1rem' }}>
+            <div style={{ marginBottom: '0.65rem' }}>
               <GlassNotification
                 type="warning"
                 title={`Finalized (Version ${consultationDoc.version})`}
@@ -1961,13 +2343,23 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-            <GlassInput
-              label={t('opd.consult.chiefComplaint')}
-              value={consultForm.chiefComplaint}
-              onChange={(e) => setConsultForm((s) => ({ ...s, chiefComplaint: e.target.value }))}
-            />
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.9rem' }}>
+          <div className="bmc-form">
+            <div className="bmc-form-grid bmc-form-grid--2">
+              <GlassInput
+                label={t('opd.consult.chiefComplaint')}
+                value={consultForm.chiefComplaint}
+                onChange={(e) => setConsultForm((s) => ({ ...s, chiefComplaint: e.target.value }))}
+              />
+              <GlassInput
+                label={t('opd.consult.followUp')}
+                value={consultForm.followUpInstructions}
+                onChange={(e) =>
+                  setConsultForm((s) => ({ ...s, followUpInstructions: e.target.value }))
+                }
+              />
+            </div>
+
+            <div className="bmc-form-grid bmc-form-grid--2">
               {[
                 ['historyOfPresentIllness', t('opd.consult.hpi')],
                 ['relevantMedicalHistory', t('opd.consult.relevantHistory')],
@@ -1979,7 +2371,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                 <div key={field} className="glass-field">
                   <label className="glass-field__label">{label}</label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     className="glass-input"
                     value={consultForm[field]}
                     onChange={(e) =>
@@ -1990,18 +2382,10 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
               ))}
             </div>
 
-            <GlassInput
-              label={t('opd.consult.followUp')}
-              value={consultForm.followUpInstructions}
-              onChange={(e) =>
-                setConsultForm((s) => ({ ...s, followUpInstructions: e.target.value }))
-              }
-            />
-
             {/* Diagnoses Builder */}
-            <div className="glass-surface" style={{ padding: '1rem', borderRadius: 'var(--radius-md)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
-                <strong>{t('opd.consult.diagnoses')}</strong>
+            <div className="glass-surface bmc-form-section bmc-form-section--compact">
+              <div className="bmc-form-section__head bmc-form-section__head--plain">
+                <strong className="bmc-form-section__title">{t('opd.consult.diagnoses')}</strong>
                 <GlassButton
                   size="sm"
                   variant="secondary"
@@ -2019,7 +2403,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
               {diagnoses.map((d, idx) => (
                 <div
                   key={idx}
-                  style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 135px), 1fr))', gap: '0.6rem', marginBottom: '0.6rem', alignItems: 'end' }}
+                  className="bmc-form-grid bmc-form-grid--auto bmc-form-grid--end"
                 >
                   <GlassInput
                     label="Diagnosis"
@@ -2064,7 +2448,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
               ))}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <div className="bmc-form-actions bmc-form-actions--divider">
               {isFinalized ? (
                 <GlassButton
                   leftIcon={<Lock size={15} />}
@@ -2096,9 +2480,9 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
 
       {/* TAB 3: INVESTIGATION REQUESTS */}
       {tab === 'investigations' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
           <GlassPanel>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.55rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                   <ScanLine size={17} /> Ultrasound Examination Request (Independent Workflow)
@@ -2124,7 +2508,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
               </div>
             </div>
 
-            <form onSubmit={handleRequestUltrasoundOnly} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.8rem', alignItems: 'end' }}>
+            <form onSubmit={handleRequestUltrasoundOnly} className="bmc-form-grid bmc-form-grid--auto bmc-form-grid--end">
               <GlassSelect
                 label="Ultrasound Examination Type"
                 value={usRequestForm.examinationType}
@@ -2155,6 +2539,14 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                 placeholder="e.g. RUQ abdominal pain, rule out gallstones"
                 value={usRequestForm.clinicalIndication}
                 onChange={(e) => setUsRequestForm((s) => ({ ...s, clinicalIndication: e.target.value }))}
+              />
+              <RecipientSelect
+                label="Radiology Recipient"
+                workflow="OPD_TO_RADIOLOGY"
+                visitId={activeVisit._id}
+                value={usRecipient.value}
+                defaultMode="DEFAULT_ADMIN"
+                onChange={setUsRecipient}
               />
               <GlassButton type="submit" leftIcon={<ScanLine size={15} />} loading={submitting}>
                 Send Patient to Reception for Ultrasound Payment
@@ -2208,13 +2600,13 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                             <GlassButton
                               size="sm"
                               variant={isFinalUs ? 'primary' : 'secondary'}
-                              onClick={() =>
-                                navigate(
-                                  `/opd/ultrasound?patientId=${p?._id || ''}&visitId=${activeVisit._id}&ultrasoundRequestId=${r._id}${
-                                    r.ultrasoundReportId?._id ? `&reportId=${r.ultrasoundReportId._id}` : ''
-                                  }`
-                                )
-                              }
+                              onClick={() => {
+                                setEmbeddedUsTarget({
+                                  requestId: r._id,
+                                  reportId: r.ultrasoundReportId?._id || '',
+                                });
+                                setTab('ultrasound');
+                              }}
                             >
                               {isFinalUs ? 'View Report' : 'Perform Exam'}
                             </GlassButton>
@@ -2355,6 +2747,20 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
             </div>
             <span className="glass-sidebar__badge">Authoritative Patient-Visit Link Verified</span>
           </div>
+
+          <GlassPanel>
+            <div style={{ maxWidth: '420px' }}>
+              <RecipientSelect
+                label="Laboratory / Radiology Recipient"
+                workflow="OPD_TO_LAB"
+                visitId={activeVisit._id}
+                value={labRecipient.value}
+                defaultMode="ALL_LAB"
+                onChange={setLabRecipient}
+                helperText="Choose All Lab, All Radiology, a specific account, or Default Admin."
+              />
+            </div>
+          </GlassPanel>
 
           <LabTestSelector
             catalog={labCatalog}
@@ -2597,7 +3003,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
           )}
 
           {((currentVisitTimeline?.ultrasoundReports || []).length > 0 || visitUltrasoundRequests.length > 0) && (
-            <div style={{ marginTop: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
               <h4 style={{ fontSize: '0.95rem', fontWeight: 800 }}>Ultrasound Examination Requests & Finalized Reports</h4>
               {(currentVisitTimeline?.ultrasoundReports || []).map((us) => (
                 <GlassCard key={us._id}>
@@ -2721,7 +3127,27 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         </div>
       )}
 
-      {/* TAB 6: COMPLETE CHRONOLOGICAL PATIENT MEDICAL HISTORY */}
+      {/* TAB 6: CLINIC ADMISSION & BED ASSIGNMENT */}
+      {tab === 'admission' && (
+        <ClinicAdmissionTab
+          activeVisit={activeVisit}
+          patient={p}
+          consultationId={consultationDoc?._id || null}
+          draftData={admissionDraft}
+          onDraftChange={(data) => {
+            setAdmissionDraft(data);
+            autosave.queueSectionSave('admission', data);
+          }}
+          onDraftClear={() => {
+            setAdmissionDraft(null);
+            autosave.clearSection('admission', activeVisit?._id);
+          }}
+          onOpenPrescriptionTab={() => handleSwitchTab('prescription')}
+          onWorkspaceRefresh={loadWorkspace}
+        />
+      )}
+
+      {/* TAB 7: COMPLETE CHRONOLOGICAL PATIENT MEDICAL HISTORY */}
       {tab === 'history' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {historyData?.patient && (
@@ -2899,7 +3325,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         title={t('opd.addAllergy')}
         closeLabel={t('common.close')}
       >
-        <form onSubmit={handleAddAllergy} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleAddAllergy} className="bmc-form">
           <GlassInput
             label={t('opd.allergen')}
             value={allergyForm.allergen}
@@ -2941,7 +3367,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         title={t('opd.consult.amend')}
         closeLabel={t('common.close')}
       >
-        <form onSubmit={handleAmendConsultation} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleAmendConsultation} className="bmc-form">
           <GlassNotification
             type="warning"
             message={t('opd.consult.finalizedLockNotice')}
@@ -2970,7 +3396,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         title="Return Patient to Reception for Payment"
         closeLabel={t('common.close')}
       >
-        <form onSubmit={handleReturnForPayment} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleReturnForPayment} className="bmc-form">
           <GlassNotification
             type="warning"
             message="Sends an immediate pending-payment notification to Reception / Cashier for this patient visit."
@@ -2989,6 +3415,14 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
             placeholder="Leave empty if lab/pharmacy invoice already exists"
             value={returnPayForm.amount}
             onChange={(e) => setReturnPayForm((s) => ({ ...s, amount: e.target.value }))}
+          />
+          <RecipientSelect
+            label="Return / Send To Recipient"
+            workflow="OPD_TO_RECEPTION"
+            visitId={activeVisit._id}
+            value={returnRecipient.value}
+            defaultToOriginalSender
+            onChange={setReturnRecipient}
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
             <GlassButton variant="secondary" onClick={() => setReturnPayOpen(false)}>
@@ -3009,17 +3443,10 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         closeLabel={t('common.close')}
         size="xl"
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div className="bmc-form">
           <div
-            className="glass-surface"
-            style={{
-              padding: '0.85rem 1rem',
-              borderRadius: 'var(--radius-md)',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
-              gap: '0.65rem',
-              fontSize: '0.83rem',
-            }}
+            className="glass-surface bmc-form-section bmc-form-grid bmc-form-grid--3"
+            style={{ fontSize: '0.82rem' }}
           >
             <div>
               <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>Patient Name</div>
@@ -3284,6 +3711,19 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
         }}
         onNavigateRoute={(routePath) => {
           setActivePreviewSection(null);
+          if (typeof routePath === 'string' && routePath.startsWith('/opd/ultrasound')) {
+            try {
+              const url = new URL(routePath, window.location.origin);
+              setEmbeddedUsTarget({
+                requestId: url.searchParams.get('ultrasoundRequestId') || '',
+                reportId: url.searchParams.get('reportId') || '',
+              });
+            } catch {
+              // ignore query parse errors
+            }
+            setTab('ultrasound');
+            return;
+          }
           navigate(routePath);
         }}
       />

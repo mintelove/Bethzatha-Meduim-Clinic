@@ -205,4 +205,24 @@ export const adminService = {
     clearExpiryAlertsCache();
     return res.data.data.settings;
   },
+
+  async getDrugStockProfitReport(params = {}) {
+    const res = await api.get('/admin/reports/drug-stock-profit', {
+      params: { ...params, format: 'json' },
+    });
+    return res.data.data.report;
+  },
+
+  async downloadDrugStockProfitReport(params = {}, format = 'pdf') {
+    const res = await api.get('/admin/reports/drug-stock-profit', {
+      params: { ...params, format },
+      responseType: 'blob',
+    });
+    return res.data;
+  },
+
+  async migrateDrugCostSnapshots({ dryRun = true } = {}) {
+    const res = await api.post('/admin/reports/drug-stock-profit/migrate-costs', { dryRun });
+    return res.data.data;
+  },
 };

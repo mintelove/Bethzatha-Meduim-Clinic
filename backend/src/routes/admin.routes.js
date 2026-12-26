@@ -23,6 +23,8 @@ import {
   restoreExecuteUploadSchema,
   expirySettingsSchema,
   expiryAlertsQuerySchema,
+  drugStockProfitQuerySchema,
+  migrateDrugCostsSchema,
 } from '../validators/admin.validator.js';
 import {
   getDashboard,
@@ -53,6 +55,8 @@ import {
   getExpirySettings,
   patchExpirySettings,
   postResetExpirySettings,
+  getDrugStockProfit,
+  postMigrateDrugCosts,
 } from '../controllers/admin.controller.js';
 import { idParamSchema } from '../validators/appointment.validator.js';
 
@@ -66,6 +70,8 @@ router.use(
 
 router.get('/dashboard', validate(dateWindowQuerySchema, 'query'), getDashboard);
 router.get('/reports/financial', validate(financialReportQuerySchema, 'query'), getFinanceReport);
+router.get('/reports/drug-stock-profit', validate(drugStockProfitQuerySchema, 'query'), getDrugStockProfit);
+router.post('/reports/drug-stock-profit/migrate-costs', validate(migrateDrugCostsSchema), postMigrateDrugCosts);
 router.get('/reports/operational', validate(operationalReportQuerySchema, 'query'), getOpsReport);
 router.get('/settings', getSettings);
 router.patch('/settings', validate(updateSettingsSchema), patchSettings);

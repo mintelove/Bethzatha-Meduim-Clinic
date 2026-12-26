@@ -1,0 +1,272 @@
+/* ==========================================================================
+   Bethzatha Medium Clinic — Unified A4 Financial & Profit Print Stylesheet
+   Ink-saving, WCAG AA high-contrast light-paper print layout for:
+   - Admin Financial & Revenue Reports
+   - Drug Stock Profit Report (Profit Gain from Drug Stock)
+   - Pharmacy Profit & Sales Analytics Report
+   - Clinic Admission Financial Report
+   - Pharmacy & Inventory Financial Reports
+   ========================================================================== */
+
+.a4-print-only {
+  display: none;
+}
+
+.a4-orientation-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.16rem;
+  border-radius: 9px;
+  border: 1px solid var(--glass-border, rgba(148, 163, 184, 0.25));
+  background: rgba(15, 23, 42, 0.25);
+}
+
+.a4-orientation-toggle__btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.28rem 0.55rem;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.a4-orientation-toggle__btn--active {
+  background: var(--accent-primary, #06b6d4);
+  color: #061322;
+}
+
+/* Light theme adjustment */
+[data-theme='light'] .a4-orientation-toggle {
+  background: rgba(241, 245, 249, 0.9);
+  border-color: rgba(148, 163, 184, 0.4);
+}
+[data-theme='light'] .a4-orientation-toggle__btn--active {
+  background: #0f2744;
+  color: #ffffff;
+}
+
+@media print {
+  /* Enable full visibility for A4 financial/profit reports while preserving .printable-receipt */
+  body:has(.a4-print-report) {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body:has(.a4-print-report) .glass-sidebar,
+  body:has(.a4-print-report) .glass-topbar,
+  body:has(.a4-print-report) .mobile-nav-overlay,
+  body:has(.a4-print-report) .page-header,
+  body:has(.a4-print-report) .no-print,
+  body:has(.a4-print-report) .a4-no-print,
+  body:has(.a4-print-report) .a4-orientation-toggle {
+    display: none !important;
+  }
+
+  body:has(.a4-print-report) .dashboard-shell,
+  body:has(.a4-print-report) .dashboard-main,
+  body:has(.a4-print-report) .dashboard-content,
+  body:has(.a4-print-report) .page-content {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+    visibility: visible !important;
+  }
+
+  body:has(.a4-print-report) .a4-print-report,
+  body:has(.a4-print-report) .a4-print-report * {
+    visibility: visible !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .a4-print-only {
+    display: block !important;
+  }
+
+  /* Ink-saving official A4 clinic header */
+  .a4-print-header {
+    border-top: 3px solid #0f2744;
+    border-bottom: 1.5px solid #cbd5e1;
+    padding: 8px 0 10px;
+    margin-bottom: 12px;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  .a4-print-header__row {
+    display: flex !important;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .a4-print-header__brand {
+    display: flex !important;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .a4-print-header__logo {
+    width: 54px !important;
+    height: 44px !important;
+    object-fit: contain !important;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 2px;
+    background: #ffffff !important;
+  }
+
+  .a4-print-header__clinic {
+    font-size: 14pt !important;
+    font-weight: 800 !important;
+    color: #0f2744 !important;
+    letter-spacing: 0.02em;
+    margin: 0 !important;
+  }
+
+  .a4-print-header__title {
+    font-size: 10.5pt !important;
+    font-weight: 700 !important;
+    color: #047857 !important;
+    margin: 2px 0 0 !important;
+  }
+
+  .a4-print-header__sub {
+    font-size: 7.8pt !important;
+    color: #475569 !important;
+    margin: 2px 0 0 !important;
+  }
+
+  .a4-print-header__meta {
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background: #f8fafc !important;
+    padding: 5px 8px;
+    font-size: 7.5pt !important;
+    color: #334155 !important;
+    min-width: 195px;
+    line-height: 1.4;
+  }
+
+  .a4-print-header__meta strong {
+    color: #0f2744 !important;
+  }
+
+  /* Clean white-paper glass cards & panels */
+  .a4-print-report .glass-panel,
+  .a4-print-report .glass-card,
+  .a4-print-report .glass-surface,
+  .a4-print-report .glass-stat-card {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 5px !important;
+    padding: 8px 10px !important;
+    margin-bottom: 10px !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .a4-print-report .cc-kpi-row,
+  .a4-print-report .adm-kpi-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    margin-bottom: 10px !important;
+  }
+
+  .a4-print-report .glass-stat-card *,
+  .a4-print-report .adm-metric-box * {
+    color: #0f172a !important;
+  }
+
+  /* Crisp multi-page A4 table styling */
+  .a4-print-report .glass-table-wrap,
+  .a4-print-report [class*='table-wrap'],
+  .a4-print-report [style*='overflow'] {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  .a4-print-report table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 8pt !important;
+    color: #0f172a !important;
+    background: #ffffff !important;
+  }
+
+  .a4-print-report thead {
+    display: table-header-group !important;
+  }
+
+  .a4-print-report tfoot {
+    display: table-footer-group !important;
+  }
+
+  .a4-print-report thead th {
+    background: #eff6ff !important;
+    color: #0f2744 !important;
+    font-weight: 700 !important;
+    border-top: 1px solid #cbd5e1 !important;
+    border-bottom: 1.5px solid #1e3a5f !important;
+    padding: 5px 6px !important;
+    text-align: left;
+  }
+
+  .a4-print-report tbody tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    border-bottom: 0.5pt solid #e2e8f0 !important;
+  }
+
+  .a4-print-report tbody tr:nth-child(even) {
+    background: #f8fafc !important;
+  }
+
+  .a4-print-report tbody td {
+    padding: 4.5px 6px !important;
+    color: #0f172a !important;
+    vertical-align: top !important;
+  }
+
+  /* Preserve WCAG AA print semantic badge colors */
+  .a4-print-report .glass-sidebar__badge {
+    border: 0.75pt solid #cbd5e1 !important;
+    padding: 1px 5px !important;
+    font-size: 7pt !important;
+    font-weight: 700 !important;
+  }
+
+  /* Footer stamped at bottom of printed pages */
+  .a4-print-footer {
+    margin-top: 12px;
+    padding-top: 6px;
+    border-top: 1px solid #cbd5e1;
+    display: flex !important;
+    justify-content: space-between;
+    font-size: 7.4pt !important;
+    color: #475569 !important;
+    page-break-inside: avoid;
+  }
+}

@@ -1,5 +1,6 @@
 import { CalendarClock, Search } from 'lucide-react';
 import { GlassInput, GlassSelect } from '../glass';
+import { formatOpdDoctorLabel, normalizeOpdDoctors } from '../../hooks/useOpdDoctors';
 
 const PRESETS = [
   { key: 'ALL', label: 'All Dates' },
@@ -109,9 +110,9 @@ export default function AppointmentFilterBar({
           onChange={(e) => update({ doctorId: e.target.value })}
           options={[
             { value: '', label: 'Doctor: All OPD Physicians' },
-            ...doctors.map((d) => ({
+            ...normalizeOpdDoctors(doctors).map((d) => ({
               value: d._id,
-              label: d.displayName || d.username,
+              label: formatOpdDoctorLabel(d),
             })),
           ]}
         />

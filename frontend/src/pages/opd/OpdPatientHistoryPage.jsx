@@ -61,6 +61,8 @@ export default function OpdPatientHistoryPage() {
   const [startingConsultation, setStartingConsultation] = useState(false);
   const [selectedPatientId, setSelectedPatientId] = useState(() => searchParams.get('patientId') || '');
   const loadSeqRef = useRef(0);
+  const patientSearchSeqRef = useRef(0);
+  const startingLockRef = useRef(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -106,24 +108,31 @@ export default function OpdPatientHistoryPage() {
   }, [loadMedicalHistoryRecords]);
 
   const handleStartConsultation = async (patientId) => {
-    if (!patientId || startingConsultation) return;
+    if (!patientId || startingLockRef.current || startingConsultation) return;
+    startingLockRef.current = true;
     setStartingConsultation(true);
     setError('');
     try {
       const res = await opdService.startConsultationForPatient(patientId);
-      if (res?.visit?._id) {
-        navigate(`/opd/consultation/${res.visit._id}`);
+      const visitId = res?.visit?._id;
+      if (!visitId) {
+        setError('Unable to open consultation workspace — visit ID missing.');
+        return;
       }
+      navigate(`/opd/consultation/${visitId}`);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to start new consultation.');
+      setError(err.response?.data?.message || err.message || 'Failed to start new consultation.');
     } finally {
+      startingLockRef.current = false;
       setStartingConsultation(false);
     }
   };
 
   const searchPatients = useCallback(async () => {
+    const seq = ++patientSearchSeqRef.current;
     try {
       const res = await receptionService.searchPatients({ q: debouncedQ || undefined, limit: 15 });
+      if (seq !== patientSearchSeqRef.current) return;
       setPatients(res.patients || []);
     } catch {
       // Keep page usable if patient directory query fails transiently

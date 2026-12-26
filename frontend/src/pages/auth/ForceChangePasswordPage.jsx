@@ -132,7 +132,7 @@ export default function ForceChangePasswordPage() {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '1.25rem',
+        padding: '0.9rem',
       }}
     >
       <GlassPanel elevated style={{ width: '100%', maxWidth: '500px' }}>
@@ -175,12 +175,12 @@ export default function ForceChangePasswordPage() {
           </div>
         </div>
 
-        <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '1.1rem' }}>
+        <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', marginBottom: '0.68rem' }}>
           {t('auth.forceChangeSubtitle')}
         </p>
 
         {serverError && (
-          <div style={{ marginBottom: '1rem' }}>
+          <div style={{ marginBottom: '0.65rem' }}>
             <GlassNotification
               type="danger"
               message={serverError}
@@ -192,7 +192,7 @@ export default function ForceChangePasswordPage() {
         <form
           onSubmit={handleSubmit}
           noValidate
-          style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}
+          style={{ display: 'flex', flexDirection: 'column', gap: '0.68rem' }}
         >
           <GlassInput
             label={t('auth.currentPassword')}
@@ -264,7 +264,7 @@ export default function ForceChangePasswordPage() {
                   }}
                 />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', fontSize: '0.76rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(130px, 100%), 1fr))', gap: '0.35rem', fontSize: '0.76rem' }}>
                 {['min8', 'letter', 'number', 'different', 'specialOrMixed'].map((ruleKey) => {
                   const ok = strength.checks[ruleKey];
                   return (

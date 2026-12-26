@@ -34,6 +34,7 @@ import {
   Receipt,
   ShoppingBag,
   CalendarX2,
+  BedDouble,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { GlassNotification } from '../../components/glass';
@@ -52,10 +53,12 @@ const SuppliersPurchasesPage = lazy(() => import('../admin/SuppliersPurchasesPag
 const PharmacyProfitPage = lazy(() => import('../admin/PharmacyProfitPage'));
 const InventoryReportsPage = lazy(() => import('../admin/InventoryReportsPage'));
 const FinancialOperationalReportsPage = lazy(() => import('../admin/FinancialOperationalReportsPage'));
+const DrugStockProfitReportPage = lazy(() => import('../admin/DrugStockProfitReportPage'));
 const ClinicSettingsPage = lazy(() => import('../admin/ClinicSettingsPage'));
 const BackupsPage = lazy(() => import('../admin/BackupsPage'));
 const ResetDataPage = lazy(() => import('../admin/ResetDataPage'));
 const ExpiryAlertsPage = lazy(() => import('../admin/ExpiryAlertsPage'));
+const AdmissionsDashboardPage = lazy(() => import('../common/AdmissionsDashboardPage'));
 const AdvancedSearchPage = lazy(() => import('../common/AdvancedSearchPage'));
 const RolePatientDetailPage = lazy(() => import('../common/RolePatientDetailPage'));
 import { useAuth } from '../../context/AuthContext';
@@ -108,6 +111,14 @@ export default function AdminDashboardShell() {
       icon: ScanLine,
       activeNow: true,
       description: 'Manage OPD ultrasound templates, sections, and measurements',
+    },
+    {
+      group: 'Clinical & Catalogs',
+      to: '/admin/admissions',
+      label: 'Clinic Admissions & Beds',
+      icon: BedDouble,
+      activeNow: true,
+      description: 'Manage clinic rooms, beds, admitted patients, and inpatient discharge billing',
     },
     {
       group: 'Clinical & Catalogs',
@@ -195,6 +206,10 @@ export default function AdminDashboardShell() {
       label: t('nav.financialReports'),
       icon: BarChart3,
       activeNow: true,
+      children: [
+        { to: '/admin/reports', label: 'Revenue & Payment Reports', icon: BarChart3, end: true },
+        { to: '/admin/reports/drug-stock-profit', label: 'Profit Gain from Drug Stock', icon: TrendingUp },
+      ],
     },
     {
       group: 'Administration',
@@ -274,10 +289,13 @@ export default function AdminDashboardShell() {
         <Route path="store" element={<StoreDashboardPage />} />
         <Route path="store/catalog" element={<MedicineCatalogPage />} />
         <Route path="store/purchases" element={<SuppliersPurchasesPage />} />
+        <Route path="store/batches/:batchId" element={<SuppliersPurchasesPage />} />
         <Route path="store/profit" element={<PharmacyProfitPage />} />
         <Route path="store/reports" element={<InventoryReportsPage />} />
         <Route path="expiry-alerts" element={<ExpiryAlertsPage />} />
+        <Route path="admissions" element={<AdmissionsDashboardPage />} />
         <Route path="reports" element={<FinancialOperationalReportsPage />} />
+        <Route path="reports/drug-stock-profit" element={<DrugStockProfitReportPage />} />
         <Route path="backups" element={<BackupsPage />} />
         <Route path="reset-data" element={<ResetDataPage />} />
         <Route path="settings" element={<ClinicSettingsPage />} />

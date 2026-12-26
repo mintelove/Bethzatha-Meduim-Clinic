@@ -1,0 +1,253 @@
+/* ============================================================
+   BETHZATHA MEDIUM CLINIC — OPD MOBILE RESPONSIVE OPTIMIZATION
+   & CLINIC ADMISSION / BED ASSIGNMENT UI SYSTEM
+   Preserves desktop layout while making small Android screens
+   (320px–768px) completely readable, touch-friendly, and free
+   of cramped horizontal tab overflow.
+   ============================================================ */
+
+/* OPD Consultation Patient Header & Action Bar */
+.opd-consult-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.opd-consult-header__identity {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.opd-consult-header__actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.opd-consult-header__switcher {
+  min-width: 205px;
+  max-width: 100%;
+}
+
+/* Desktop Tab Bar (unchanged visual elegance) */
+.opd-tabs-desktop {
+  display: flex;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+  margin-top: 0.68rem;
+}
+
+/* Mobile Compact Section Navigator (hidden on desktop) */
+.opd-tabs-mobile {
+  display: none;
+}
+
+/* Admission & Bed Assignment Cards */
+.adm-bed-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.55rem;
+}
+
+.adm-bed-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.28rem;
+  padding: 0.62rem 0.72rem;
+  border-radius: 12px;
+  border: 1.5px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s ease, transform 0.15s ease, box-shadow 0.18s ease;
+  width: 100%;
+  min-width: 0;
+}
+
+.adm-bed-card:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+  transform: translateY(-1px);
+}
+
+.adm-bed-card:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.adm-bed-card--selected {
+  border-color: #14b8a6;
+  background: rgba(20, 184, 166, 0.16);
+  box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.25);
+}
+
+.adm-bed-card--occupied {
+  border-color: rgba(239, 68, 68, 0.42);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.adm-bed-card--reserved {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.adm-bed-card--maintenance {
+  border-color: rgba(148, 163, 184, 0.4);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.adm-billing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 0.55rem;
+}
+
+.adm-metric-box {
+  padding: 0.6rem 0.72rem;
+  border-radius: 11px;
+  border: 1px solid var(--glass-border);
+  background: rgba(148, 163, 184, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.adm-metric-box__label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.adm-metric-box__value {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.adm-duration-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.adm-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.6rem;
+}
+
+/* Mobile-first OPD Consultation Optimization (<= 768px) */
+@media (max-width: 768px) {
+  .opd-consult-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.6rem;
+  }
+
+  .opd-consult-header__identity {
+    flex: 1 1 auto;
+  }
+
+  .opd-consult-header__actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+    width: 100%;
+  }
+
+  .opd-consult-header__switcher {
+    grid-column: 1 / -1;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .opd-consult-header__actions .glass-btn {
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+    padding: 0.42rem 0.58rem;
+    font-size: 0.79rem;
+  }
+
+  /* Switch desktop crowded tab row to clean mobile accordion + select navigator */
+  .opd-tabs-desktop {
+    display: none;
+  }
+
+  .opd-tabs-mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 0.68rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--glass-border);
+  }
+
+  .opd-tabs-mobile__bar {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    width: 100%;
+  }
+
+  .opd-tabs-mobile__select-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .opd-tabs-mobile__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+
+  .opd-tabs-mobile__btn {
+    width: 100%;
+    min-height: 42px;
+    justify-content: flex-start !important;
+    text-align: left;
+    padding: 0.45rem 0.6rem !important;
+    font-size: 0.78rem !important;
+    line-height: 1.2;
+  }
+
+  .opd-tabs-mobile__btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .adm-bed-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .adm-billing-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .adm-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 400px) {
+  .opd-consult-header__actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .opd-tabs-mobile__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .adm-bed-grid,
+  .adm-billing-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

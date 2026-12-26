@@ -128,7 +128,7 @@ export default function PosPrescriptionPanel({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
       {/* Top Mode & Action Strip (matches POS page header controls) */}
       <GlassPanel>
         <div
@@ -227,7 +227,7 @@ export default function PosPrescriptionPanel({
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
-          gap: '1rem',
+          gap: '0.72rem',
           alignItems: 'start',
         }}
       >
@@ -444,7 +444,7 @@ export default function PosPrescriptionPanel({
             </span>
           </div>
 
-          <form onSubmit={onOpenReview} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <form onSubmit={onOpenReview} noValidate className="bmc-form" style={{ gap: '0.6rem' }}>
             {rxItems.map((item, idx) => {
               const selectedMed = findCatalogMedicine(item, stockMedicines);
               const lineEval = rxEvaluation.lines.find((l) => l.index === idx);

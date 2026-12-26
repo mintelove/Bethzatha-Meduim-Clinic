@@ -175,8 +175,9 @@ describe('Admin Expiry Notification UI (Hana-inspired upgrade)', () => {
     expect(screen.getByText('1,500.00 ETB')).toBeInTheDocument();
     expect(screen.getByText(/Count Definitions:/i)).toBeInTheDocument();
 
-    // Expand batch card details
-    const detailBtns = screen.getAllByRole('button', { name: 'Details' });
+    // Verify View Details action is available on each batch card and Quick Info expands inline metadata
+    expect(screen.getAllByRole('button', { name: /View Details/i }).length).toBeGreaterThanOrEqual(2);
+    const detailBtns = screen.getAllByRole('button', { name: 'Quick Info' });
     fireEvent.click(detailBtns[0]);
     expect(screen.getByText('EPSS Pharma')).toBeInTheDocument();
     expect(screen.getAllByText('Antibiotics').length).toBeGreaterThanOrEqual(2);

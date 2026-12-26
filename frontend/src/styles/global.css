@@ -1018,11 +1018,25 @@ h1, h2, h3, h4, p {
   }
 
   .glass-modal {
-    width: calc(100vw - 0.9rem);
-    max-width: calc(100vw - 0.9rem);
-    max-height: calc(100dvh - 0.9rem);
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    width: min(94vw, 540px);
+    max-width: 95vw;
+    max-height: min(88vh, 88dvh);
+    overflow: hidden;
+  }
+
+  .glass-dropdown,
+  .global-patient-search__dropdown,
+  .notif-dropdown {
+    max-width: calc(100vw - 1rem) !important;
+    left: auto;
+    right: 0;
+  }
+
+  .glass-field,
+  .glass-card,
+  .glass-panel {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .glass-navbar {
@@ -1062,12 +1076,15 @@ h1, h2, h3, h4, p {
   }
 
   .glass-modal-backdrop {
-    padding: 0.35rem;
+    padding: 0.45rem;
+    align-items: center;
+    justify-content: center;
   }
 
   .glass-modal {
-    width: calc(100vw - 0.7rem);
-    max-width: calc(100vw - 0.7rem);
+    width: 95vw;
+    max-width: 95vw;
+    max-height: min(88vh, 88dvh);
     padding: 0.78rem;
   }
 }
@@ -1102,5 +1119,87 @@ h1, h2, h3, h4, p {
 
   .no-print {
     display: none !important;
+  }
+}
+
+/* ========================================================================== */
+/* OPD Consultation Automatic Draft Saving Status Indicator                   */
+/* ========================================================================== */
+.bmc-autosave-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-surface);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  max-width: 100%;
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.bmc-autosave-pill--compact {
+  padding: 0.18rem 0.5rem;
+  font-size: 0.7rem;
+}
+
+.bmc-autosave-pill--idle {
+  opacity: 0.82;
+}
+
+.bmc-autosave-pill--editing {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: var(--status-warning);
+}
+
+.bmc-autosave-pill--saving {
+  background: rgba(14, 165, 233, 0.15);
+  border-color: rgba(14, 165, 233, 0.44);
+  color: var(--accent-primary);
+}
+
+.bmc-autosave-pill--saved {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: var(--status-success);
+}
+
+.bmc-autosave-pill--error {
+  cursor: pointer;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.48);
+  color: var(--status-danger);
+}
+
+.bmc-autosave-pill--error:hover {
+  background: rgba(239, 68, 68, 0.24);
+}
+
+.bmc-autosave-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: bmcAutosavePulse 1.2s ease-in-out infinite;
+}
+
+.bmc-autosave-spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes bmcAutosavePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bmc-autosave-dot,
+  .bmc-autosave-spin {
+    animation: none !important;
   }
 }

@@ -59,6 +59,16 @@ const patientVisitSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    recipientMode: {
+      type: String,
+      enum: ['ALL_OPD', 'SPECIFIC_USER', 'DEFAULT_ADMIN', 'RETURN_TO_SENDER', 'ALL_RECEPTION'],
+      default: 'ALL_OPD',
+    },
+    originalSenderUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     chiefComplaint: {
       type: String,
       trim: true,

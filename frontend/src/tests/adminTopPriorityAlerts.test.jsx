@@ -34,6 +34,8 @@ describe('AdminTopPriorityAlerts (Main Admin Dashboard)', () => {
             items: [
               {
                 _id: 'e1',
+                batchId: 'e1',
+                medicineId: 'med-amox-1',
                 medicineName: 'Amoxicillin 500 mg',
                 batchNumber: 'B-EXP-99',
                 expiryYmd: '2026-12-10',
@@ -90,12 +92,27 @@ describe('AdminTopPriorityAlerts (Main Admin Dashboard)', () => {
     expect(screen.getByText(/Paracetamol \(500 mg\)/)).toBeInTheDocument();
     expect(container.querySelectorAll('.bmc-priority-alert').length).toBe(2);
 
+    // Clicking Expiry large View Details AND small card View Details open the exact batch details page
+    fireEvent.click(screen.getByTestId('priority-expiry-view-details'));
+    expect(mockNavigate).toHaveBeenCalledWith('/admin/store/purchases?tab=BATCHES&batchId=e1&medicineId=med-amox-1');
+
+    fireEvent.click(screen.getByTestId('priority-expiry-view-details-B-EXP-99'));
+    expect(mockNavigate).toHaveBeenCalledWith('/admin/store/purchases?tab=BATCHES&batchId=e1&medicineId=med-amox-1');
+
+    // Clicking Stock large View Details opens STOCK_ALERTS (includes both Out of Stock & Low Stock)
+    fireEvent.click(screen.getByTestId('priority-stock-view-details'));
+    expect(mockNavigate).toHaveBeenCalledWith('/admin/store/catalog?availability=STOCK_ALERTS');
+
+    // Clicking a specific stock alert card's View Details includes medicineId
+    fireEvent.click(screen.getByTestId('priority-stock-view-details-m1'));
+    expect(mockNavigate).toHaveBeenCalledWith('/admin/store/catalog?availability=STOCK_ALERTS&medicineId=m1');
+
     // Clicking banners navigates to the right pages
     fireEvent.click(expiryBanner);
     expect(mockNavigate).toHaveBeenCalledWith('/admin/expiry-alerts');
 
     fireEvent.click(stockBanner);
-    expect(mockNavigate).toHaveBeenCalledWith('/admin/store/catalog?availability=LOW_STOCK');
+    expect(mockNavigate).toHaveBeenCalledWith('/admin/store/catalog?availability=STOCK_ALERTS');
 
     fireEvent.click(screen.getByRole('button', { name: /Out of Stock \(2\)/i }));
     expect(mockNavigate).toHaveBeenCalledWith('/admin/store/catalog?availability=OUT_OF_STOCK');

@@ -95,16 +95,21 @@ export const findAuthoritativePaymentTransferForInvoice = async (invoice, sessio
 
 const buildScopedFilter = (user, department = 'ALL') => {
   if (!user) return { _id: null };
-  if ([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(user.role)) {
+  if (user.role === ROLES.DEVELOPER) {
     return department && department !== 'ALL' ? { toDepartment: department } : {};
   }
-  if (user.role === ROLES.OPD_DOCTOR) {
-    return {
-      toRole: ROLES.OPD_DOCTOR,
-      $or: [{ toUserId: user._id }, { toUserId: null }],
-    };
+  if (user.role === ROLES.SYSTEM_ADMIN) {
+    return department && department !== 'ALL'
+      ? {
+          toDepartment: department,
+          $or: [{ toUserId: user._id }, { toUserId: null }, { toRole: ROLES.SYSTEM_ADMIN }],
+        }
+      : {};
   }
-  return { toRole: user.role };
+  return {
+    toRole: user.role,
+    $or: [{ toUserId: user._id }, { toUserId: null }],
+  };
 };
 
 const emitTransferSocket = (eventName, doc) => {
@@ -142,6 +147,12 @@ export const recordPatientTransfer = async (
     targetRoute = '',
     entityType = 'PatientVisit',
     entityId = '',
+    requestId = '',
+    recipientMode = 'SPECIFIC_USER',
+    originalSenderUserId = null,
+    originalRequestingOpdId = null,
+    routingStatus = 'SENT',
+    returnedAt = null,
     dedupeKey = null,
     dedupeWindowMs = 6 * 60 * 60 * 1000,
     metadata = {},
@@ -182,6 +193,12 @@ export const recordPatientTransfer = async (
         targetRoute,
         entityType,
         entityId: String(entityId || visitId || ''),
+        requestId: String(requestId || ''),
+        recipientMode,
+        originalSenderUserId: originalSenderUserId || fromUserId || null,
+        originalRequestingOpdId: originalRequestingOpdId || null,
+        routingStatus,
+        returnedAt: returnedAt || (routingStatus === 'RETURNED' ? now : null),
         dedupeKey,
         metadata,
         isNewArrival: true,

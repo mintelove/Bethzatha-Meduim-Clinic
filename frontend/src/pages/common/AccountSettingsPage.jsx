@@ -160,19 +160,19 @@ export default function AccountSettingsPage() {
           </div>
         </GlassPanel>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '0.72rem' }}>
           {/* Change Username */}
           <GlassPanel>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
               <UserCog size={18} style={{ color: 'var(--accent-primary)' }} />
-              <h3 style={{ fontSize: '1rem', fontWeight: 800 }}>Change Username</h3>
+              <h3 style={{ fontSize: '0.96rem', fontWeight: 800 }}>Change Username</h3>
             </div>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.9rem' }}>
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.6rem' }}>
               Must be unique across all clinic accounts. Requires your current password for verification.
             </p>
 
             {usernameFeedback && (
-              <div style={{ marginBottom: '0.85rem' }}>
+              <div style={{ marginBottom: '0.55rem' }}>
                 <GlassNotification
                   type={usernameFeedback.type}
                   message={usernameFeedback.message}
@@ -181,7 +181,7 @@ export default function AccountSettingsPage() {
               </div>
             )}
 
-            <form onSubmit={handleUsernameSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+            <form onSubmit={handleUsernameSubmit} className="bmc-form">
               <GlassInput
                 label="New Username"
                 value={newUsername}
@@ -209,10 +209,10 @@ export default function AccountSettingsPage() {
 
           {/* Change Password */}
           <GlassPanel>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <KeyRound size={18} style={{ color: 'var(--accent-primary)' }} />
-                <h3 style={{ fontSize: '1rem', fontWeight: 800 }}>Change Password</h3>
+                <h3 style={{ fontSize: '0.96rem', fontWeight: 800 }}>Change Password</h3>
               </div>
               <GlassButton
                 type="button"
@@ -224,12 +224,12 @@ export default function AccountSettingsPage() {
                 {showPasswords ? 'Hide' : 'Show'}
               </GlassButton>
             </div>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.9rem' }}>
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.6rem' }}>
               Minimum 8 characters with at least one letter and one number. Stored with Argon2id hashing.
             </p>
 
             {passwordFeedback && (
-              <div style={{ marginBottom: '0.85rem' }}>
+              <div style={{ marginBottom: '0.55rem' }}>
                 <GlassNotification
                   type={passwordFeedback.type}
                   message={passwordFeedback.message}
@@ -238,7 +238,7 @@ export default function AccountSettingsPage() {
               </div>
             )}
 
-            <form onSubmit={handlePasswordSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+            <form onSubmit={handlePasswordSubmit} className="bmc-form">
               <GlassInput
                 type={showPasswords ? 'text' : 'password'}
                 label="Current Password"

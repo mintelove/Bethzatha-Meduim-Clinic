@@ -50,12 +50,13 @@ export default function GlobalPatientSearchBar({
   const [errorMsg, setErrorMsg] = useState('');
   const [actionError, setActionError] = useState('');
   const [startingPatientId, setStartingPatientId] = useState(null);
+  const startingLockRef = useRef(false);
 
   const [historyPatientId, setHistoryPatientId] = useState(null);
   const [reactivatePatient, setReactivatePatient] = useState(null);
 
-  const canReactivate = ['RECEPTIONIST', 'SYSTEM_ADMIN'].includes(role);
-  const canStartConsultation = ['OPD_DOCTOR', 'SYSTEM_ADMIN'].includes(role);
+  const canReactivate = ['RECEPTIONIST', 'SYSTEM_ADMIN', 'DEVELOPER'].includes(role);
+  const canStartConsultation = ['OPD_DOCTOR', 'SYSTEM_ADMIN', 'DEVELOPER'].includes(role);
 
   const runSearch = useCallback(async (term) => {
     const trimmed = String(term || '').trim();
@@ -171,24 +172,28 @@ export default function GlobalPatientSearchBar({
   };
 
   const handleStartConsultation = async (e, patient) => {
+    e.preventDefault();
     e.stopPropagation();
-    if (!patient?._id || startingPatientId) return;
-    setStartingPatientId(patient._id);
+    const targetId = patient?._id;
+    if (!targetId || startingLockRef.current || startingPatientId) return;
+    startingLockRef.current = true;
+    setStartingPatientId(targetId);
     setActionError('');
     try {
-      const res = await opdService.startConsultationForPatient(patient._id);
+      const res = await opdService.startConsultationForPatient(targetId);
       const visitId = res?.visit?._id;
       if (!visitId) {
-        setActionError('Unable to open consultation — visit ID missing.');
+        setActionError('Unable to open consultation — visit ID missing from server response.');
         return;
       }
       closeSearchOverlays();
       navigate(`/opd/consultation/${visitId}`);
     } catch (err) {
       setActionError(
-        err.response?.data?.message || 'Failed to start consultation for patient.'
+        err.response?.data?.message || err.message || 'Failed to start consultation for patient.'
       );
     } finally {
+      startingLockRef.current = false;
       setStartingPatientId(null);
     }
   };

@@ -11,6 +11,8 @@ import {
   Search,
   Eye,
   Package,
+  FileDown,
+  Printer,
 } from 'lucide-react';
 import {
   GlassCard,
@@ -30,6 +32,12 @@ import { storeService } from '../../services/store.service';
 import { formatCalendarDate } from '../../utils/visitStatus';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
+import {
+  A4FinancialPrintHeader,
+  A4FinancialPrintFooter,
+  A4OrientationSelector,
+  triggerA4BrowserPrint,
+} from '../../components/print/A4FinancialPrintHeader';
 
 export default function PharmacyProfitPage() {
   const { t } = useTranslation();
@@ -56,6 +64,8 @@ export default function PharmacyProfitPage() {
   const [analytics, setAnalytics] = useState(null);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [printOrientation, setPrintOrientation] = useState('portrait');
   const [error, setError] = useState('');
 
   const [detailData, setDetailData] = useState(null);
@@ -85,6 +95,31 @@ export default function PharmacyProfitPage() {
   useEffect(() => {
     loadAnalytics();
   }, [loadAnalytics]);
+
+  const handleExportPdf = async () => {
+    setExportingPdf(true);
+    setError('');
+    try {
+      const blob = await storeService.downloadProfitReportPdf({
+        ...buildDateFilterQueryParams(dateFilter),
+        category: categoryFilter,
+        q: searchQuery.trim() || undefined,
+        orientation: printOrientation,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const start = analytics?.filterWindow?.startDate || 'start';
+      const end = analytics?.filterWindow?.endDate || 'present';
+      a.download = `bethzatha-pharmacy-profit-report-${start}_to_${end}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to export Pharmacy Profit PDF report.');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   const openMedicineDetails = useCallback(
     async (medicineId) => {
@@ -269,7 +304,44 @@ export default function PharmacyProfitPage() {
         message="Realized Gross Profit = Net Medicine Sales Revenue − Batch Cost of Goods Sold (using each dispensed batch's actual purchase cost). Unpaid invoices, cancelled prescriptions, uncompleted dispensing, and reversed payments are excluded."
       />
 
-      <GlassDateFilterBar value={dateFilter} onChange={setDateFilter} defaultPreset="THIS_MONTH" />
+      <div className="a4-no-print">
+      <GlassDateFilterBar
+        value={dateFilter}
+        onChange={setDateFilter}
+        defaultPreset="THIS_MONTH"
+        rightActions={
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <A4OrientationSelector value={printOrientation} onChange={setPrintOrientation} />
+            <GlassButton
+              size="sm"
+              variant="secondary"
+              leftIcon={<Printer size={14} />}
+              onClick={() => triggerA4BrowserPrint(printOrientation)}
+            >
+              Print Report
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              variant="primary"
+              leftIcon={<FileDown size={14} />}
+              loading={exportingPdf}
+              onClick={handleExportPdf}
+            >
+              Export PDF
+            </GlassButton>
+          </div>
+        }
+      />
+      </div>
+
+      <div className="a4-print-report">
+        <A4FinancialPrintHeader
+          reportTitle="Pharmacy Profit & Sales Analytics Report"
+          subtitle="Batch-Accurate Gross Profit from Completed Paid Pharmacy Dispensings"
+          period={`${analytics?.filterWindow?.startDate || 'All'} to ${analytics?.filterWindow?.endDate || 'Present'} (Africa/Addis_Ababa)`}
+          branch="Main Clinic"
+          filtersSummary={`Category: ${categoryFilter}${searchQuery.trim() ? ` · Search: "${searchQuery.trim()}"` : ''}`}
+        />
 
       <div className="cc-kpi-row">
         {kpiCards.map((c) => (
@@ -369,6 +441,8 @@ export default function PharmacyProfitPage() {
           }
         />
       </GlassPanel>
+      <A4FinancialPrintFooter reportTitle="Pharmacy Profit & Sales Analytics Report" />
+      </div>
 
       {/* Medicine Drilldown Modal */}
       <GlassModal

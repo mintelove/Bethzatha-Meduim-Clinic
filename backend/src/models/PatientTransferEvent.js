@@ -4,6 +4,7 @@ import { ALL_ROLES, VISIT_PRIORITIES } from '../config/constants.js';
 export const TRANSFER_DEPARTMENTS = Object.freeze([
   'RECEPTION',
   'OPD',
+  'INPATIENT',
   'LABORATORY',
   'RADIOLOGY',
   'ULTRASOUND',
@@ -42,7 +43,7 @@ const patientTransferEventSchema = new mongoose.Schema(
     },
     toDepartment: {
       type: String,
-      enum: ['RECEPTION', 'OPD', 'LABORATORY', 'RADIOLOGY', 'ULTRASOUND', 'PHARMACY'],
+      enum: ['RECEPTION', 'OPD', 'INPATIENT', 'LABORATORY', 'RADIOLOGY', 'ULTRASOUND', 'PHARMACY'],
       required: true,
     },
     toRole: {
@@ -90,6 +91,44 @@ const patientTransferEventSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+    },
+    requestId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    recipientMode: {
+      type: String,
+      enum: [
+        'RETURN_TO_SENDER',
+        'ALL_OPD',
+        'ALL_LAB',
+        'ALL_RADIOLOGY',
+        'ALL_RECEPTION',
+        'DEFAULT_ADMIN',
+        'SPECIFIC_USER',
+        'SELECTED',
+      ],
+      default: 'SPECIFIC_USER',
+    },
+    originalSenderUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    originalRequestingOpdId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    routingStatus: {
+      type: String,
+      enum: ['SENT', 'RECEIVED', 'RETURNED', 'ACKNOWLEDGED', 'BROADCAST'],
+      default: 'SENT',
+    },
+    returnedAt: {
+      type: Date,
+      default: null,
     },
     dedupeKey: {
       type: String,

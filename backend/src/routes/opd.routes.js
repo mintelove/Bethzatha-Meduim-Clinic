@@ -9,6 +9,8 @@ import { validate } from '../middleware/validate.middleware.js';
 import {
   idParamSchema,
   visitIdParamSchema,
+  draftSectionParamSchema,
+  saveWorkspaceDraftSchema,
   patientIdParamSchema,
   startConsultationFromHistorySchema,
   vitalSignsSchema,
@@ -52,6 +54,9 @@ import {
   postPrescription,
   getPrescriptionDraft,
   postPrescriptionDraft,
+  getWorkspaceDraft,
+  putWorkspaceDraft,
+  deleteWorkspaceDraftSection,
   getPrescriptions,
   getPrescriptionPdf,
   postReturnVisitForPayment,
@@ -220,6 +225,25 @@ router.get(
   authorizeRoles(ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN),
   validate(visitIdParamSchema, 'params'),
   getPrescriptionDraft
+);
+router.get(
+  '/visits/:visitId/draft',
+  authorizeRoles(ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN),
+  validate(visitIdParamSchema, 'params'),
+  getWorkspaceDraft
+);
+router.put(
+  '/visits/:visitId/draft',
+  authorizeRoles(ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN),
+  validate(visitIdParamSchema, 'params'),
+  validate(saveWorkspaceDraftSchema),
+  putWorkspaceDraft
+);
+router.delete(
+  '/visits/:visitId/draft/:section',
+  authorizeRoles(ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN),
+  validate(draftSectionParamSchema, 'params'),
+  deleteWorkspaceDraftSection
 );
 router.get(
   '/prescriptions',

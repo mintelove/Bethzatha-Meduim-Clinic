@@ -414,7 +414,7 @@ export default function LabPreviousResultsPage() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))',
             gap: '0.85rem',
             marginBottom: '0.85rem',
             alignItems: 'start',

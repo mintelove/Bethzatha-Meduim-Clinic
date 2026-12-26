@@ -3,17 +3,21 @@ import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
 import {
   CLINIC_EXCEL_COLORS,
-  CLINIC_PDF_COLORS,
   addClinicExcelBanner,
-  attachPdfFooters,
-  drawClinicPdfHeader,
-  drawPdfInfoCard,
-  drawPdfSectionHeading,
-  drawPdfTable,
   sanitizeSheetName,
   styleExcelDataRow,
   styleExcelHeaderAndFreeze,
 } from '../utils/exportDesignSystem.js';
+import {
+  createA4PdfDocument,
+  drawA4ClinicHeader,
+  drawA4KpiSummaryGrid,
+  drawA4SectionTitle,
+  drawA4TransactionTable,
+  attachA4Footers,
+  fmtPeriodWindow,
+  resolveOrientation,
+} from '../utils/a4FinancialPrintSystem.js';
 import User from '../models/User.js';
 import Patient from '../models/Patient.js';
 import PatientVisit from '../models/PatientVisit.js';
@@ -1403,87 +1407,79 @@ const inferOperationalColFmt = (col) => {
   return null;
 };
 
-export const generateTablePdfBuffer = async ({ title, dateWindow, columns = [], rows = [], summary = {} }) => {
+export const generateTablePdfBuffer = async (
+  { title, dateWindow, columns = [], rows = [], summary = {} },
+  options = {}
+) => {
   const settings = await getOrCreateGlobalSettings();
-  const periodStr = `${dateWindow?.startDate || 'All'} to ${dateWindow?.endDate || 'Present'}`;
+  const clinicName = settings.clinicNameEn || 'Bethzatha Medium Clinic';
   const tz = dateWindow?.timezone || settings.timezone || 'Africa/Addis_Ababa';
+  const defaultLayout = columns.length > 7 ? 'landscape' : 'portrait';
+  const orientation = resolveOrientation(options.orientation, defaultLayout);
+  const preparedBy = options.preparedBy || '';
+  const reportTitle = title || 'Operational Report';
+  const generatedAt = new Date();
+  const periodStr = fmtPeriodWindow(dateWindow);
 
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({
-      size: 'A4',
-      layout: 'landscape',
-      margin: 34,
-      bufferPages: true,
-      info: {
-        Title: `${settings.clinicNameEn || 'Bethzatha Medium Clinic'} — ${title}`,
-        Author: settings.clinicNameEn || 'Bethzatha Medium Clinic',
-      },
-    });
-    const chunks = [];
-    doc.on('data', (c) => chunks.push(c));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', reject);
-
-    drawClinicPdfHeader(doc, {
-      clinicName: settings.clinicNameEn || 'BETHZATHA MEDIUM CLINIC',
-      address: settings.address || '',
-      phone: settings.phone || '',
-      email: settings.email || '',
-      title: String(title || 'OPERATIONAL REPORT').toUpperCase(),
-      subtitle: `Operational Analytics Export · ${rows.length} record(s)`,
-      metaRight: [
-        `Period: ${periodStr}`,
-        `Timezone: ${tz}`,
-        `Generated: ${new Date().toLocaleString()}`,
-      ],
-      compact: true,
-    });
-
-    const summaryEntries = Object.entries(summary || {}).map(([k, v]) => [
-      k.replace(/([A-Z])/g, ' $1').replace(/^./, (s) => s.toUpperCase()).trim(),
-      typeof v === 'number' ? v.toLocaleString('en-US') : String(v ?? '—'),
-    ]);
-    if (summaryEntries.length > 0) {
-      drawPdfInfoCard(doc, summaryEntries, {
-        columns: Math.min(4, Math.max(1, summaryEntries.length)),
-        bg: CLINIC_PDF_COLORS.softTeal,
-        border: CLINIC_PDF_COLORS.teal,
-        fontSize: 8.2,
-      });
-    }
-
-    drawPdfTable(doc, {
-      columns: columns.map((c) => {
-        const isNum = Boolean(inferOperationalColFmt(c));
-        return {
-          key: c.key,
-          label: c.label,
-          flex: Math.max(0.7, (Number(c.width) || 16) / 14),
-          align: isNum ? 'right' : 'left',
-        };
-      }),
-      rows,
-      headerBg: CLINIC_PDF_COLORS.navy,
-      fontSize: 7.8,
-      headerFontSize: 7.8,
-      emptyMessage: 'No operational records match the selected date range.',
-    });
-
-    if (summaryEntries.length > 0) {
-      drawPdfSectionHeading(doc, 'Report Summary', { accent: CLINIC_PDF_COLORS.teal, compact: true });
-      drawPdfInfoCard(doc, summaryEntries, {
-        columns: Math.min(4, Math.max(1, summaryEntries.length)),
-        bg: CLINIC_PDF_COLORS.lightGray,
-        fontSize: 8.2,
-      });
-    }
-
-    attachPdfFooters(doc, {
-      clinicName: settings.clinicNameEn || 'Bethzatha Medium Clinic',
-      label: title || 'Operational Report',
-    });
-    doc.end();
+  const { doc, finalizeToBuffer } = createA4PdfDocument({
+    orientation,
+    title: `${clinicName} — ${reportTitle}`,
+    author: clinicName,
+    subject: 'Operational Analytics Report',
   });
+
+  drawA4ClinicHeader(doc, {
+    clinicInfo: settings,
+    reportTitle,
+    subtitle: `Operational Analytics Export · ${rows.length} record(s)`,
+    dateWindow,
+    branch: 'Main Clinic',
+    generatedAt,
+    preparedBy,
+    accentTone: 'blue',
+  });
+
+  const kpiCards = Object.entries(summary || {}).map(([k, v]) => ({
+    label: k
+      .replace(/([A-Z])/g, ' $1')
+      .replace(/^./, (s) => s.toUpperCase())
+      .trim(),
+    value: typeof v === 'number' ? v.toLocaleString('en-US') : String(v ?? '—'),
+    tone: 'blue',
+  }));
+  if (kpiCards.length > 0) {
+    drawA4KpiSummaryGrid(doc, kpiCards);
+  }
+
+  drawA4SectionTitle(doc, `${reportTitle} — Records`, {
+    tone: 'blue',
+    badge: `${rows.length} Record(s)`,
+  });
+
+  drawA4TransactionTable(doc, {
+    columns: columns.map((c) => {
+      const isNum = Boolean(inferOperationalColFmt(c));
+      return {
+        key: c.key,
+        label: c.label,
+        flex: Math.max(0.75, (Number(c.width) || 16) / 14),
+        align: isNum ? 'right' : 'left',
+      };
+    }),
+    rows,
+    emptyMessage: 'No operational records match the selected date range.',
+    continuation: { clinicName, reportTitle, periodStr },
+  });
+
+  attachA4Footers(doc, {
+    clinicName,
+    reportTitle,
+    generatedAt,
+    timezone: tz,
+    preparedBy,
+  });
+
+  return finalizeToBuffer();
 };
 
 export const generateTableExcelBuffer = async ({ title, dateWindow, columns = [], rows = [], summary = {} }) => {
@@ -1566,6 +1562,7 @@ export const getClinicSettings = async () => {
     { path: 'updatedBy', select: 'username displayName' },
     { path: 'registrationFeeUpdatedBy', select: 'username displayName' },
     { path: 'receptionMaxReportDaysUpdatedBy', select: 'username displayName' },
+    { path: 'bedAdmissionFeeUpdatedBy', select: 'username displayName' },
   ]);
   return doc.toObject();
 };
@@ -1574,6 +1571,7 @@ export const updateClinicSettings = async (payload, actor, reqMeta = {}) => {
   const settings = await getOrCreateGlobalSettings();
   const prevRegFee = Number(settings.registrationFee ?? 100);
   const prevMaxDays = Number(settings.receptionMaxReportDays ?? 7);
+  const prevBedFee = Number(settings.bedAdmissionDailyFee ?? 400);
   const now = new Date();
 
   for (const [k, v] of Object.entries(payload)) {
@@ -1587,6 +1585,10 @@ export const updateClinicSettings = async (payload, actor, reqMeta = {}) => {
   if (payload.receptionMaxReportDays !== undefined && Number(payload.receptionMaxReportDays) !== prevMaxDays) {
     settings.receptionMaxReportDaysUpdatedAt = now;
     settings.receptionMaxReportDaysUpdatedBy = actor._id;
+  }
+  if (payload.bedAdmissionDailyFee !== undefined && Number(payload.bedAdmissionDailyFee) !== prevBedFee) {
+    settings.bedAdmissionFeeUpdatedAt = now;
+    settings.bedAdmissionFeeUpdatedBy = actor._id;
   }
 
   settings.updatedBy = actor._id;
@@ -1603,17 +1605,20 @@ export const updateClinicSettings = async (payload, actor, reqMeta = {}) => {
       newRegistrationFee: settings.registrationFee,
       previousReceptionMaxReportDays: prevMaxDays,
       newReceptionMaxReportDays: settings.receptionMaxReportDays,
+      previousBedAdmissionDailyFee: prevBedFee,
+      newBedAdmissionDailyFee: settings.bedAdmissionDailyFee,
     },
     reqMeta,
   });
 
   const io = getIO();
-  if (io) io.emit('settings:updated', { clinicNameEn: settings.clinicNameEn, currency: settings.currency });
+  if (io) io.emit('settings:updated', { clinicNameEn: settings.clinicNameEn, currency: settings.currency, bedAdmissionDailyFee: settings.bedAdmissionDailyFee });
 
   await settings.populate([
     { path: 'updatedBy', select: 'username displayName' },
     { path: 'registrationFeeUpdatedBy', select: 'username displayName' },
     { path: 'receptionMaxReportDaysUpdatedBy', select: 'username displayName' },
+    { path: 'bedAdmissionFeeUpdatedBy', select: 'username displayName' },
   ]);
 
   return settings.toObject();

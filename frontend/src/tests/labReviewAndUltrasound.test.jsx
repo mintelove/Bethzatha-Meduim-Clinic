@@ -11,6 +11,7 @@ import { opdService } from '../services/opd.service';
 import { receptionService } from '../services/reception.service';
 
 vi.mock('../context/AuthContext', () => ({
+  ROLE_HOME_PATHS: { OPD_DOCTOR: '/opd', SYSTEM_ADMIN: '/admin' },
   useAuth: () => ({
     user: { _id: 'u-1', username: 'Doctor', displayName: 'Dr. Dawit', role: 'OPD_DOCTOR' },
     logout: vi.fn(),
@@ -204,7 +205,7 @@ describe('Color-Coded Lab Review Popup, OPD Sidebar Order & Ultrasound Module', 
       expect(screen.getByText(/Ultrasound Examination & Clinical Reporting/i)).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByPlaceholderText(/Document detailed sonographic findings/i), {
+    fireEvent.change(screen.getByPlaceholderText(/Document detailed anatomical & sonographic findings/i), {
       target: { value: 'Normal liver and gallbladder.' },
     });
     fireEvent.change(screen.getByPlaceholderText(/Concise diagnostic impression/i), {

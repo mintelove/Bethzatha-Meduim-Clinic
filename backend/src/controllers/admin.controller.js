@@ -45,6 +45,15 @@ import {
   resetExpiryNotificationSettings,
   getAdminExpiryAlerts,
 } from '../services/expiryNotification.service.js';
+import {
+  getDrugStockProfitReport,
+  auditAndMigrateDrugCostSnapshots,
+} from '../services/drugStockProfit.service.js';
+import {
+  generateDrugStockProfitPdfBuffer,
+  generateDrugStockProfitExcelBuffer,
+  buildDrugStockProfitExportFilename,
+} from '../services/drugStockProfitExport.service.js';
 
 const getReqMeta = (req) => ({
   ip: req.ip || '',
@@ -62,7 +71,10 @@ export const getDashboard = asyncHandler(async (req, res) => {
 export const getFinanceReport = asyncHandler(async (req, res) => {
   const report = await getFinancialReport(req.query);
   if (req.query.format === 'pdf') {
-    const buffer = await generateFinancialPdfBuffer(report);
+    const buffer = await generateFinancialPdfBuffer(report, {
+      orientation: req.query.orientation,
+      preparedBy: req.user?.displayName || req.user?.username || '',
+    });
     const filename = buildFinancialExportFilename(report, 'pdf');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -87,7 +99,10 @@ export const getFinanceReport = asyncHandler(async (req, res) => {
 export const getOpsReport = asyncHandler(async (req, res) => {
   const report = await getOperationalReport(req.query, req.user?.role);
   if (req.query.format === 'pdf') {
-    const buffer = await generateTablePdfBuffer(report);
+    const buffer = await generateTablePdfBuffer(report, {
+      orientation: req.query.orientation,
+      preparedBy: req.user?.displayName || req.user?.username || '',
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
@@ -382,5 +397,48 @@ export const postResetExpirySettings = asyncHandler(async (req, res) => {
   return sendSuccess(res, {
     message: 'Expiry notification settings reset to default (2 Months).',
     data: { settings },
+  });
+});
+
+// Admin-Only Profit Gain from Drug Stock Report & Legacy Cost Migration
+export const getDrugStockProfit = asyncHandler(async (req, res) => {
+  const report = await getDrugStockProfitReport(req.query);
+  if (req.query.format === 'pdf') {
+    const buffer = await generateDrugStockProfitPdfBuffer(report, {
+      orientation: req.query.orientation,
+      preparedBy: req.user?.displayName || req.user?.username || '',
+    });
+    const filename = buildDrugStockProfitExportFilename(report, 'pdf');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  }
+  if (req.query.format === 'xlsx') {
+    const buffer = await generateDrugStockProfitExcelBuffer(report);
+    const filename = buildDrugStockProfitExportFilename(report, 'xlsx');
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  }
+  return sendSuccess(res, {
+    message: 'Profit Gain from Drug Stock report generated.',
+    data: { report },
+  });
+});
+
+export const postMigrateDrugCosts = asyncHandler(async (req, res) => {
+  const result = await auditAndMigrateDrugCostSnapshots(
+    { dryRun: req.body?.dryRun !== false },
+    req.user,
+    getReqMeta(req)
+  );
+  return sendSuccess(res, {
+    message: result.dryRun
+      ? 'Historical drug cost audit completed (dry run).'
+      : `Historical drug cost migration completed (${result.backfilledCount} backfilled from verified purchases, ${result.markedMissingCount} marked missing cost).`,
+    data: result,
   });
 });

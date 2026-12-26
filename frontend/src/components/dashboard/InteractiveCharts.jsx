@@ -118,10 +118,10 @@ export function InteractiveAreaRevenueChart({
         </p>
       ) : (
         <>
-          <div style={{ width: '100%', overflowX: 'auto' }}>
+          <div style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehaviorX: 'contain' }}>
             <svg
               viewBox={`0 0 ${width} ${height}`}
-              style={{ width: '100%', minWidth: '380px', height: '215px', display: 'block' }}
+              style={{ width: '100%', minWidth: 'min(340px, 100%)', height: '215px', display: 'block' }}
               role="img"
               aria-label={title}
             >

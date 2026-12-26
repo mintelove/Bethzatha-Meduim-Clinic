@@ -406,7 +406,7 @@ export default function UserManagementPage() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))',
             gap: '0.85rem',
             marginBottom: '1rem',
           }}
@@ -495,7 +495,7 @@ export default function UserManagementPage() {
         title={t('users.createUser')}
         closeLabel={t('common.close')}
       >
-        <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleCreate} className="bmc-form">
           <GlassInput
             label={t('auth.username')}
             value={createForm.username}
@@ -545,7 +545,7 @@ export default function UserManagementPage() {
         closeLabel={t('common.close')}
       >
         {editTarget && (
-          <form onSubmit={handleEdit} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <form onSubmit={handleEdit} className="bmc-form">
             <GlassNotification type="info" message={t('users.renameNotice')} />
             <GlassInput
               label={t('auth.username')}
@@ -632,7 +632,7 @@ export default function UserManagementPage() {
               </div>
             </div>
           ) : (
-            <form onSubmit={handleResetPassword} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <form onSubmit={handleResetPassword} className="bmc-form">
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', cursor: 'pointer', fontSize: '0.9rem' }}>
                 <input
                   type="checkbox"

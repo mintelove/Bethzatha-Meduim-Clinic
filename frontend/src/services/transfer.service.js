@@ -21,4 +21,14 @@ export const transferService = {
     const res = await api.post(`/transfers/acknowledge-visit/${visitId}`);
     return res.data.data;
   },
+
+  async getRecipients(params = {}) {
+    const res = await api.get('/transfers/recipients', { params });
+    return res.data.data;
+  },
+
+  async forwardTransfer(payload) {
+    const res = await api.post('/transfers/forward', payload);
+    return res.data.data;
+  },
 };

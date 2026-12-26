@@ -23,6 +23,25 @@ const laboratoryRequestSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    originalSenderUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    recipientMode: {
+      type: String,
+      enum: ['ALL_LAB', 'ALL_RADIOLOGY', 'SPECIFIC_USER', 'DEFAULT_ADMIN', 'SELECTED'],
+      default: 'ALL_LAB',
+    },
+    assignedRecipientUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    returnedToSenderAt: {
+      type: Date,
+      default: null,
+    },
     invoiceId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Invoice',
@@ -64,7 +83,7 @@ const laboratoryRequestSchema = new mongoose.Schema(
     completedAt: { type: Date, default: null },
     reportRecipientMode: {
       type: String,
-      enum: ['ALL', 'SELECTED'],
+      enum: ['ALL', 'SELECTED', 'RETURN_TO_SENDER', 'ALL_OPD', 'DEFAULT_ADMIN', 'SPECIFIC_USER'],
       default: 'ALL',
     },
     deliveredToDoctorIds: {

@@ -8,6 +8,7 @@ import { getOrCreateGlobalSettings } from './models/Setting.js';
 import { seedDefaultLabCatalog } from './seeds/labCatalogSeed.js';
 import { seedDefaultStoreCategories } from './seeds/storeCatalogSeed.js';
 import { seedDefaultUltrasoundTemplates } from './seeds/ultrasoundTemplateSeed.js';
+import { seedDefaultClinicRoomsAndBeds } from './seeds/clinicBedsSeed.js';
 import { expirePreviousDayOpdQueueEntries } from './services/queueLifecycle.service.js';
 
 const bootstrap = async () => {
@@ -20,6 +21,7 @@ const bootstrap = async () => {
     await seedDefaultLabCatalog();
     await seedDefaultStoreCategories();
     await seedDefaultUltrasoundTemplates();
+    await seedDefaultClinicRoomsAndBeds();
 
     if (env.seedInitialUsers) {
       const seeded = await seedInitialUsers();

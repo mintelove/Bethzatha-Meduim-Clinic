@@ -225,9 +225,9 @@ export const getAdminExpiryAlerts = async (query = {}) => {
     status: { $in: ['ACTIVE', 'EXPIRED'] },
     expiryDate: { $ne: null },
   })
-    .select('medicineId batchNumber manufactureDate expiryDate remainingQuantity unitCost sellingPrice supplierId branch status isVerified')
+    .select('medicineId batchNumber manufactureDate expiryDate initialQuantity remainingQuantity unitCost sellingPrice supplierId branch status isVerified receivedAt createdAt')
     .populate('medicineId', 'sku medicineName genericName category unit purchasePrice sellingPrice strength dosageForm isActive')
-    .populate('supplierId', 'name supplierCode phone')
+    .populate('supplierId', 'name supplierCode phone contactPerson address')
     .lean();
 
   const evaluated = [];
@@ -306,13 +306,18 @@ export const getAdminExpiryAlerts = async (query = {}) => {
       expiryYmd,
       daysRemaining,
       availableQuantity: qty,
+      initialQuantity: Number(b.initialQuantity || qty),
+      remainingQuantity: qty,
       unit: med.unit || 'UNIT',
       purchasePrice: roundMoney(purchasePrice),
       sellingPrice: roundMoney(b.sellingPrice ?? med.sellingPrice ?? 0),
       purchaseValueAtRisk,
       supplierName: b.supplierId?.name || '',
       supplierCode: b.supplierId?.supplierCode || '',
+      supplierPhone: b.supplierId?.phone || '',
       branch: resolvedBranch,
+      receivedAt: b.receivedAt || b.createdAt || null,
+      createdAt: b.createdAt || null,
       batchStatus: b.status,
       expiryStatus,
       isAlert,

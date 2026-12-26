@@ -1,0 +1,761 @@
+/* ==========================================================================
+   Bethzatha Medium Clinic — Transparent Glassmorphism Full History Popup
+   Preserves sleek desktop layout (>768px) while giving mobile (320px–768px)
+   a full-viewport, single-scroll, zero-overflow clinical experience.
+   ========================================================================== */
+
+.phm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(3, 9, 20, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  overflow: hidden;
+}
+
+.phm-dialog {
+  width: min(1240px, 100%);
+  max-width: 100vw;
+  height: min(92vh, 920px);
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(10, 22, 44, 0.9) 0%, rgba(7, 15, 32, 0.94) 100%);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.55),
+    0 0 32px rgba(14, 165, 233, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  color: var(--text-primary);
+}
+
+[data-theme='light'] .phm-dialog {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(14, 116, 144, 0.28);
+  box-shadow: 0 20px 56px rgba(15, 23, 42, 0.22);
+}
+
+/* ── Top Header Bar (Desktop full row; Mobile pinned Name + ID + Close) ── */
+.phm-header-top {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.78rem 1.15rem 0.42rem;
+  background: rgba(15, 28, 54, 0.72);
+  min-width: 0;
+}
+
+[data-theme='light'] .phm-header-top {
+  background: rgba(248, 250, 252, 0.96);
+}
+
+.phm-title-row {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.phm-patient-name {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 900;
+  line-height: 1.25;
+  color: var(--text-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.phm-patient-code {
+  font-size: 0.76rem;
+  flex-shrink: 0;
+}
+
+.phm-close-btn {
+  flex-shrink: 0;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0.35rem !important;
+}
+
+.phm-meta-split {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem 1rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.phm-meta-left {
+  flex: 1 1 360px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+}
+
+/* ── Badges & Scope Pills ─────────────────────────────────────────────── */
+.phm-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.phm-scope-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.25;
+  max-width: 100%;
+}
+
+.phm-dialog .patient-status-pill {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.25;
+  max-width: 100%;
+}
+
+/* ── Meta Section (Demographics, Actions, Activity Strip, Search & Tabs) ── */
+.phm-header-meta {
+  flex-shrink: 0;
+  padding: 0.25rem 1.15rem 0.7rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 28, 54, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+[data-theme='light'] .phm-header-meta {
+  background: rgba(248, 250, 252, 0.94);
+}
+
+/* Desktop inline compact demographics strip */
+.phm-demographics-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.95rem;
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.phm-demo-cell {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.phm-demo-cell__label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.phm-demo-cell__label::after {
+  content: ':';
+}
+
+.phm-demo-cell__val {
+  color: var(--text-primary);
+  font-weight: 700;
+  word-break: break-word;
+}
+
+/* Action Buttons Bar (Desktop right-aligned row; Mobile responsive 2-col / 1-col grid) */
+.phm-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+/* Latest Activity Strip */
+.phm-latest-strip {
+  padding: 0.45rem 0.68rem;
+  min-width: 0;
+}
+
+.phm-latest-strip__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  flex-wrap: wrap;
+}
+
+.phm-latest-strip__title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  min-width: 0;
+}
+
+.phm-latest-strip__desc {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.phm-latest-strip__meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+
+/* Search + History Navigation Tabs */
+.phm-search-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.phm-history-search {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.36rem 0.72rem;
+  border-radius: 11px;
+  border: 1.5px solid rgba(163, 230, 53, 0.58);
+  background: rgba(163, 230, 53, 0.08);
+}
+
+.phm-history-search input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+.phm-nav-tabs {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  padding: 0.32rem;
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.42);
+  border: 1px solid var(--glass-border);
+  width: 100%;
+  min-width: 0;
+}
+
+[data-theme='light'] .phm-nav-tabs {
+  background: rgba(241, 245, 249, 0.9);
+}
+
+.phm-nav-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0.46rem 0.78rem;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.phm-nav-tab:hover {
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--text-primary);
+}
+
+.phm-nav-tab--active {
+  background: linear-gradient(135deg, rgba(163, 230, 53, 0.22), rgba(6, 182, 212, 0.22));
+  border-color: rgba(163, 230, 53, 0.58);
+  color: var(--text-primary);
+}
+
+.phm-nav-tab__icon {
+  flex-shrink: 0;
+}
+
+.phm-nav-tab__label {
+  min-width: 0;
+  word-break: normal;
+  overflow-wrap: break-word;
+  text-align: left;
+}
+
+/* ── Scrollable Main Body ─────────────────────────────────────────────── */
+.phm-scroll-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0.9rem 1.15rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  min-width: 0;
+}
+
+.phm-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 0.55rem;
+}
+
+.phm-overview-pill {
+  padding: 0.6rem 0.75rem;
+  border-radius: 12px;
+  background: rgba(15, 31, 61, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+[data-theme='light'] .phm-overview-pill {
+  background: rgba(241, 245, 249, 0.85);
+}
+
+.phm-overview-pill__label {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-weight: 700;
+}
+
+.phm-overview-pill__val {
+  font-size: 1.15rem;
+  font-weight: 900;
+  color: #38bdf8;
+}
+
+.phm-timeline-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.phm-filter-control {
+  width: 100%;
+  min-width: 0;
+  padding: 0.44rem 0.6rem;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+}
+
+[data-theme='light'] .phm-filter-control {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.phm-timeline-row {
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  background: rgba(15, 28, 54, 0.52);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  transition: border-color 140ms ease;
+  min-width: 0;
+}
+
+.phm-timeline-row:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+[data-theme='light'] .phm-timeline-row {
+  background: rgba(248, 250, 252, 0.9);
+}
+
+.phm-nested-back-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(14, 116, 144, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.phm-detail-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.phm-detail-clinic-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: 12px;
+  background: rgba(15, 31, 61, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+[data-theme='light'] .phm-detail-clinic-hdr {
+  background: #f0f9ff;
+}
+
+.phm-detail-clinic-hdr__logo {
+  width: 46px;
+  height: 38px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.phm-detail-clinic-hdr__right {
+  text-align: right;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.phm-detail-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 0.45rem 0.85rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  font-size: 0.8rem;
+}
+
+[data-theme='light'] .phm-detail-meta-grid {
+  background: #f8fafc;
+}
+
+.phm-detail-meta-grid span {
+  color: var(--text-muted);
+}
+
+.phm-report-prose-box {
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 0.83rem;
+  line-height: 1.52;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+[data-theme='light'] .phm-report-prose-box {
+  background: #f8fafc;
+}
+
+.phm-report-prose-box--accent {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 116, 144, 0.16);
+}
+
+.phm-report-prose-box--emerald {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.phm-report-prose-box__label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #38bdf8;
+  margin-bottom: 0.3rem;
+}
+
+.phm-rich-html-body {
+  font-size: 0.84rem;
+  line-height: 1.55;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.phm-rich-html-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.4rem 0;
+}
+
+.phm-rich-html-body th,
+.phm-rich-html-body td {
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  padding: 0.3rem 0.45rem;
+}
+
+/* ==========================================================================
+   MOBILE & TABLET RESPONSIVE REDESIGN (<= 768px)
+   Single unified vertical scroll, pinned compact top bar, 2-col demographics
+   grid, full-width touch buttons & search, 2-col tabs (1-col below 360px).
+   ========================================================================== */
+@media (max-width: 768px) {
+  .phm-backdrop {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .phm-dialog {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Slim pinned header: Patient Name + ID left, Close X top-right */
+  .phm-header-top {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    align-items: center;
+    padding: 0.68rem 0.85rem;
+    border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+    background: rgba(10, 22, 44, 0.96);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+
+  [data-theme='light'] .phm-header-top {
+    background: rgba(255, 255, 255, 0.97);
+  }
+
+  .phm-patient-name {
+    font-size: 1.02rem;
+  }
+
+  .phm-meta-split {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.6rem;
+  }
+
+  .phm-meta-left {
+    flex: 0 0 auto;
+    width: 100%;
+    gap: 0.55rem;
+  }
+
+  .phm-header-meta {
+    flex: 0 0 auto;
+    padding: 0.72rem 0.85rem;
+    gap: 0.65rem;
+    background: rgba(15, 28, 54, 0.42);
+  }
+
+  /* Clean 2-column Patient Demographics Grid */
+  .phm-demographics-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+
+  .phm-demo-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+    padding: 0.42rem 0.58rem;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.42);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+  }
+
+  [data-theme='light'] .phm-demo-cell {
+    background: #ffffff;
+    border-color: rgba(203, 213, 225, 0.8);
+  }
+
+  .phm-demo-cell__label {
+    font-size: 0.67rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .phm-demo-cell__label::after {
+    content: '';
+  }
+
+  .phm-demo-cell__val {
+    font-size: 0.8rem;
+    line-height: 1.25;
+  }
+
+  /* Clean 2-column Mobile Action Buttons */
+  .phm-actions-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+    width: 100%;
+    flex-shrink: 1;
+  }
+
+  .phm-actions-bar .glass-btn {
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+    padding: 0.45rem 0.6rem;
+    font-size: 0.79rem;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+
+  .phm-actions-bar .glass-btn:only-child {
+    grid-column: 1 / -1;
+  }
+
+  /* Full-width Search Input (16px avoids iOS zoom) */
+  .phm-history-search {
+    min-height: 44px;
+    padding: 0.42rem 0.75rem;
+  }
+
+  .phm-history-search input {
+    font-size: 16px;
+  }
+
+  /* Responsive 2-column History Navigation Grid (never letter-wraps!) */
+  .phm-nav-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+    padding: 0.36rem;
+  }
+
+  .phm-nav-tab {
+    width: 100%;
+    min-height: 42px;
+    padding: 0.48rem 0.6rem;
+    justify-content: flex-start;
+    font-size: 0.78rem;
+    background: rgba(15, 23, 42, 0.48);
+    border-color: rgba(148, 163, 184, 0.16);
+  }
+
+  [data-theme='light'] .phm-nav-tab {
+    background: #ffffff;
+    border-color: rgba(203, 213, 225, 0.75);
+  }
+
+  .phm-nav-tab--active {
+    background: linear-gradient(135deg, rgba(163, 230, 53, 0.24), rgba(6, 182, 212, 0.24));
+    border-color: rgba(163, 230, 53, 0.65);
+  }
+
+  /* Unified single scroll: body expands naturally inside .phm-dialog */
+  .phm-scroll-body {
+    flex: 0 0 auto;
+    overflow: visible;
+    padding: 0.75rem 0.85rem 1.6rem;
+    gap: 0.8rem;
+  }
+
+  .phm-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .phm-timeline-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phm-filter-control {
+    font-size: 16px;
+    min-height: 40px;
+  }
+
+  .phm-detail-meta-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phm-detail-clinic-hdr__right {
+    text-align: left;
+  }
+}
+
+/* Ultra-narrow screens (< 360px, e.g., 320px iPhone SE / small Android) */
+@media (max-width: 359px) {
+  .phm-header-top {
+    padding: 0.58rem 0.65rem;
+  }
+
+  .phm-header-meta {
+    padding: 0.6rem 0.65rem;
+  }
+
+  .phm-scroll-body {
+    padding: 0.65rem 0.65rem 1.4rem;
+  }
+
+  .phm-demographics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phm-actions-bar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phm-nav-tabs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phm-nav-tab {
+    min-height: 40px;
+    font-size: 0.8rem;
+  }
+
+  .phm-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

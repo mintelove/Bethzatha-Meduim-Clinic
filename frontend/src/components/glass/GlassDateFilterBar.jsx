@@ -205,10 +205,10 @@ export default function GlassDateFilterBar({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(155px, 100%), 1fr))',
             gap: '0.65rem',
             flex: 1,
-            minWidth: 'min(240px, 100%)',
+            minWidth: 'min(220px, 100%)',
           }}
         >
           <GlassSelect
@@ -329,12 +329,7 @@ export default function GlassDateFilterBar({
           {draft.dateRanges.map((interval, idx) => (
             <div
               key={idx}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'minmax(130px, 1fr) minmax(130px, 1fr) auto',
-                gap: '0.55rem',
-                alignItems: 'end',
-              }}
+              className="glass-date-range-row"
             >
               <GlassInput
                 type="date"

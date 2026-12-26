@@ -12,7 +12,11 @@ import {
   GlassToast,
 } from '../../components/glass';
 import { receptionService } from '../../services/reception.service';
-import { labService } from '../../services/lab.service';
+import {
+  useOpdDoctors,
+  formatOpdDoctorLabel,
+  buildOpdDoctorSelectOptions,
+} from '../../hooks/useOpdDoctors';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
@@ -45,7 +49,11 @@ export default function PatientRegistrationPage() {
     currency: 'ETB',
     enabledPaymentMethods: ['CASH'],
   });
-  const [opdDoctors, setOpdDoctors] = useState([]);
+  const {
+    doctors: opdDoctors,
+    loading: opdDoctorsLoading,
+    error: opdDoctorsError,
+  } = useOpdDoctors();
   const [doctorSearch, setDoctorSearch] = useState('');
   const [selectedDoctorId, setSelectedDoctorId] = useState('');
   const [regPaymentMethod, setRegPaymentMethod] = useState('CASH');
@@ -79,26 +87,19 @@ export default function PatientRegistrationPage() {
         }
       })
       .catch(() => {});
-    if (typeof labService.getOpdDoctors === 'function') {
-      labService
-        .getOpdDoctors()
-        .then((docs) => {
-          if (active && Array.isArray(docs)) {
-            setOpdDoctors(docs);
-            if (docs[0]?._id) {
-              setSelectedDoctorId(docs[0]._id);
-              setForm((prev) =>
-                prev.assignedDoctorId ? prev : { ...prev, assignedDoctorId: docs[0]._id }
-              );
-            }
-          }
-        })
-        .catch(() => {});
-    }
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (opdDoctors[0]?._id) {
+      setSelectedDoctorId((prev) => prev || opdDoctors[0]._id);
+      setForm((prev) =>
+        prev.assignedDoctorId ? prev : { ...prev, assignedDoctorId: opdDoctors[0]._id }
+      );
+    }
+  }, [opdDoctors]);
 
   const update = (key, val) => setForm((prev) => ({ ...prev, [key]: val }));
 
@@ -109,7 +110,7 @@ export default function PatientRegistrationPage() {
   const getDoctorLabel = (docId) => {
     if (!docId) return 'General OPD Queue';
     const found = opdDoctors.find((d) => String(d._id) === String(docId));
-    return found ? found.displayName || found.username : 'Selected OPD Doctor';
+    return found ? formatOpdDoctorLabel(found) : 'Selected OPD Doctor';
   };
 
   const submitRegistration = async ({ collectPayment = false, idempotencyKey = '' } = {}) => {
@@ -121,6 +122,14 @@ export default function PatientRegistrationPage() {
 
     try {
       const targetDoctorId = form.assignedDoctorId || selectedDoctorId || null;
+      const targetDocObj = targetDoctorId
+        ? opdDoctors.find((d) => String(d._id) === String(targetDoctorId))
+        : null;
+      const resolvedRegRecipientMode = !targetDoctorId
+        ? 'ALL_OPD'
+        : targetDocObj?.role === 'SYSTEM_ADMIN'
+        ? 'DEFAULT_ADMIN'
+        : 'SPECIFIC_USER';
       const payload = {
         fullName: form.fullName.trim(),
         sex: form.sex,
@@ -132,6 +141,7 @@ export default function PatientRegistrationPage() {
         visitType: form.visitType,
         priority: form.priority,
         assignedDoctorId: targetDoctorId,
+        recipientMode: resolvedRegRecipientMode,
         chiefComplaint: form.chiefComplaint.trim(),
         includeRegistrationFee: form.includeRegistrationFee,
         includeConsultationFee: form.includeConsultationFee,
@@ -315,8 +325,16 @@ export default function PatientRegistrationPage() {
     setSubmitting(true);
     setError('');
     try {
+      const pickedDoc = selectedDoctorId
+        ? opdDoctors.find((d) => String(d._id) === String(selectedDoctorId))
+        : null;
       const updated = await receptionService.sendVisitToOpd(createdResult.visit._id, {
         assignedDoctorId: selectedDoctorId || null,
+        recipientMode: !selectedDoctorId
+          ? 'ALL_OPD'
+          : pickedDoc?.role === 'SYSTEM_ADMIN'
+          ? 'DEFAULT_ADMIN'
+          : 'SPECIFIC_USER',
       });
       setSentVisit(updated);
       const docName = updated.assignedDoctorId?.displayName || updated.assignedDoctorId?.username || 'General OPD Queue';
@@ -392,11 +410,11 @@ export default function PatientRegistrationPage() {
 
       {createdResult && (
         <GlassPanel elevated>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginBottom: '0.65rem' }}>
-            <CheckCircle2 size={24} style={{ color: 'var(--status-success)' }} />
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 800 }}>{t('patients.registerSuccess')}</h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', marginBottom: '0.45rem' }}>
+            <CheckCircle2 size={21} style={{ color: 'var(--status-success)' }} />
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 800 }}>{t('patients.registerSuccess')}</h3>
           </div>
-          <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap', fontSize: '0.92rem', marginBottom: '0.85rem' }}>
+          <div style={{ display: 'flex', gap: '0.4rem 1rem', flexWrap: 'wrap', fontSize: '0.88rem', marginBottom: '0.6rem' }}>
             <div>
               <strong>{t('patients.patientId')}:</strong>{' '}
               <code>{createdResult.patient.patientCode}</code>
@@ -421,7 +439,7 @@ export default function PatientRegistrationPage() {
               </>
             )}
           </div>
-          <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', marginBottom: '0.9rem' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
             <GlassButton
               variant="secondary"
               onClick={() =>
@@ -443,7 +461,7 @@ export default function PatientRegistrationPage() {
 
           {/* Step 2 & Step 3: Registration Fee Gate -> OPD Doctor Assignment */}
           {createdResult.visit && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.85rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '0.85rem' }}>
               {createdResult.invoice && (
                 <div className="glass-surface" style={{ padding: '0.85rem', borderRadius: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
                   <div style={{ fontWeight: 800, fontSize: '0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -534,22 +552,13 @@ export default function PatientRegistrationPage() {
                           value={selectedDoctorId}
                           disabled={createdResult.invoice && createdResult.invoice.status !== 'PAID'}
                           onChange={(e) => setSelectedDoctorId(e.target.value)}
-                          options={(() => {
-                            const filteredDocs = doctorSearch.trim()
-                              ? opdDoctors.filter((d) =>
-                                  `${d.displayName || ''} ${d.username || ''}`
-                                    .toLowerCase()
-                                    .includes(doctorSearch.trim().toLowerCase())
-                                )
-                              : opdDoctors;
-                            return [
-                              ...filteredDocs.map((doc) => ({
-                                value: doc._id,
-                                label: doc.displayName || doc.username,
-                              })),
-                              { value: '', label: 'General OPD Queue' },
-                            ];
-                          })()}
+                          options={buildOpdDoctorSelectOptions(opdDoctors, {
+                            search: doctorSearch,
+                            loading: opdDoctorsLoading,
+                            error: opdDoctorsError,
+                            includeGeneralQueue: true,
+                            generalQueueLabel: 'General OPD Queue',
+                          })}
                         />
                       </div>
                       <GlassButton
@@ -571,91 +580,85 @@ export default function PatientRegistrationPage() {
       )}
 
       <GlassPanel>
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-              gap: '0.9rem',
-            }}
-          >
-            <GlassInput
-              label={`${t('patients.fullName')} *`}
-              placeholder="e.g. Abebe Kebede"
-              value={form.fullName}
-              onChange={(e) => update('fullName', e.target.value)}
-              required
-            />
-            <GlassSelect
-              label={`${t('patients.sex')} *`}
-              value={form.sex}
-              onChange={(e) => update('sex', e.target.value)}
-              options={[
-                { value: 'MALE', label: t('patients.male') },
-                { value: 'FEMALE', label: t('patients.female') },
-              ]}
-            />
-            <GlassInput
-              label={`${t('patients.ageYears')} *`}
-              type="number"
-              min="0"
-              max="130"
-              value={form.ageYears}
-              onChange={(e) => update('ageYears', e.target.value)}
-              required
-            />
-            <GlassInput
-              label={`${t('patients.phone')} *`}
-              placeholder="e.g. +251911223344"
-              value={form.phone}
-              onChange={(e) => update('phone', e.target.value)}
-              required
-            />
-            <GlassInput
-              label={`${t('patients.address')} *`}
-              placeholder="e.g. Addis Ababa"
-              value={form.address}
-              onChange={(e) => update('address', e.target.value)}
-              required
-            />
-            <GlassSelect
-              label={t('patients.bloodGroup')}
-              value={form.bloodGroup}
-              onChange={(e) => update('bloodGroup', e.target.value)}
-              options={['UNKNOWN', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(
-                (bg) => ({ value: bg, label: bg })
-              )}
-            />
+        <form onSubmit={handleSubmit} className="bmc-form">
+          <div className="glass-surface bmc-form-section">
+            <div className="bmc-form-section__head">
+              <h3 className="bmc-form-section__title">
+                <UserPlus size={15} style={{ color: 'var(--accent-primary)' }} />
+                <span>Patient Demographics</span>
+              </h3>
+              <span className="bmc-form-section__sub">
+                Required fields marked with *
+              </span>
+            </div>
+            <div className="bmc-form-grid bmc-form-grid--3">
+              <GlassInput
+                label={`${t('patients.fullName')} *`}
+                placeholder="e.g. Abebe Kebede"
+                value={form.fullName}
+                onChange={(e) => update('fullName', e.target.value)}
+                required
+              />
+              <GlassSelect
+                label={`${t('patients.sex')} *`}
+                value={form.sex}
+                onChange={(e) => update('sex', e.target.value)}
+                options={[
+                  { value: 'MALE', label: t('patients.male') },
+                  { value: 'FEMALE', label: t('patients.female') },
+                ]}
+              />
+              <GlassInput
+                label={`${t('patients.ageYears')} *`}
+                type="number"
+                min="0"
+                max="130"
+                value={form.ageYears}
+                onChange={(e) => update('ageYears', e.target.value)}
+                required
+              />
+              <GlassInput
+                label={`${t('patients.phone')} *`}
+                placeholder="e.g. +251911223344"
+                value={form.phone}
+                onChange={(e) => update('phone', e.target.value)}
+                required
+              />
+              <GlassInput
+                label={`${t('patients.address')} *`}
+                placeholder="e.g. Addis Ababa"
+                value={form.address}
+                onChange={(e) => update('address', e.target.value)}
+                required
+              />
+              <GlassSelect
+                label={t('patients.bloodGroup')}
+                value={form.bloodGroup}
+                onChange={(e) => update('bloodGroup', e.target.value)}
+                options={['UNKNOWN', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(
+                  (bg) => ({ value: bg, label: bg })
+                )}
+              />
+            </div>
           </div>
 
-          <div
-            className="glass-surface"
-            style={{
-              padding: '1rem',
-              borderRadius: 'var(--radius-md)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.85rem',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>
-                {t('patients.newVisit')}
-              </div>
+          <div className="glass-surface bmc-form-section">
+            <div className="bmc-form-section__head">
+              <h3 className="bmc-form-section__title">{t('patients.newVisit')}</h3>
               <div
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.35rem',
-                  fontSize: '0.82rem',
+                  fontSize: '0.78rem',
                   fontWeight: 700,
-                  padding: '0.28rem 0.65rem',
+                  padding: '0.2rem 0.6rem',
                   borderRadius: '999px',
                   background: 'var(--accent-soft)',
                   color: 'var(--accent-primary)',
                 }}
               >
-                <Lock size={13} />
+                <Lock size={12} />
                 <span>
                   {t('patients.registrationFeeLabel')}:{' '}
                   {Number(policy.registrationFee ?? 100).toFixed(2)} {policy.currency || 'ETB'}
@@ -663,13 +666,7 @@ export default function PatientRegistrationPage() {
               </div>
             </div>
 
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-                gap: '0.85rem',
-              }}
-            >
+            <div className="bmc-form-grid bmc-form-grid--3">
               <GlassSelect
                 label={t('patients.visitType')}
                 value={form.visitType}
@@ -715,30 +712,21 @@ export default function PatientRegistrationPage() {
                   update('assignedDoctorId', e.target.value);
                   setSelectedDoctorId(e.target.value);
                 }}
-                options={(() => {
-                  const filteredDocs = doctorSearch.trim()
-                    ? opdDoctors.filter((d) =>
-                        `${d.displayName || ''} ${d.username || ''}`
-                          .toLowerCase()
-                          .includes(doctorSearch.trim().toLowerCase())
-                      )
-                    : opdDoctors;
-                  return [
-                    ...filteredDocs.map((doc) => ({
-                      value: doc._id,
-                      label: doc.displayName || doc.username,
-                    })),
-                    { value: '', label: 'General OPD Queue' },
-                  ];
-                })()}
+                options={buildOpdDoctorSelectOptions(opdDoctors, {
+                  search: doctorSearch,
+                  loading: opdDoctorsLoading,
+                  error: opdDoctorsError,
+                  includeGeneralQueue: true,
+                  generalQueueLabel: 'General OPD Queue',
+                })}
               />
             </div>
 
-            <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap', fontSize: '0.88rem', alignItems: 'center' }}>
+            <div className="bmc-form-meta-row">
               <span
                 className="glass-sidebar__badge"
                 style={{
-                  padding: '0.35rem 0.7rem',
+                  padding: '0.26rem 0.6rem',
                   background: 'var(--status-info-bg)',
                   color: 'var(--status-info)',
                   fontWeight: 700,
@@ -746,7 +734,7 @@ export default function PatientRegistrationPage() {
               >
                 Registration Fee: {Number(policy.registrationFee ?? 100).toFixed(2)} {policy.currency || 'ETB'} (Collected via payment confirmation popup before OPD dispatch)
               </span>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={form.includeConsultationFee}
@@ -755,17 +743,26 @@ export default function PatientRegistrationPage() {
                 <span>{t('patients.includeConsultFee')}</span>
               </label>
             </div>
-          </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <GlassButton
-              type="submit"
-              loading={submitting}
-              disabled={submitting}
-              leftIcon={<UserPlus size={17} />}
-            >
-              {t('reception.registerNewPatient')}
-            </GlassButton>
+            <div className="bmc-form-actions bmc-form-actions--between bmc-form-actions--divider">
+              <span className="bmc-form-actions__note">
+                <Receipt size={14} />
+                <span>
+                  Payable at confirmation:{' '}
+                  <strong>
+                    {totalPayable.toFixed(2)} {policy.currency || 'ETB'}
+                  </strong>
+                </span>
+              </span>
+              <GlassButton
+                type="submit"
+                loading={submitting}
+                disabled={submitting}
+                leftIcon={<UserPlus size={16} />}
+              >
+                {t('reception.registerNewPatient')}
+              </GlassButton>
+            </div>
           </div>
         </form>
       </GlassPanel>
@@ -820,7 +817,7 @@ export default function PatientRegistrationPage() {
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div className="bmc-form">
           {paymentError && (
             <GlassNotification
               type="danger"
@@ -830,58 +827,42 @@ export default function PatientRegistrationPage() {
           )}
 
           <div
-            className="glass-surface"
-            style={{
-              padding: '1rem',
-              borderRadius: '0.75rem',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-              gap: '0.75rem',
-              fontSize: '0.9rem',
-            }}
+            className="glass-surface bmc-form-section bmc-form-grid bmc-form-grid--2"
+            style={{ fontSize: '0.88rem' }}
           >
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Patient Full Name</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Patient Full Name</div>
               <div style={{ fontWeight: 700 }}>{form.fullName.trim() || '—'}</div>
             </div>
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Patient ID</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Patient ID</div>
               <div style={{ fontWeight: 700 }}>Auto-generated on payment confirmation</div>
             </div>
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Registration Date</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Registration Date</div>
               <div style={{ fontWeight: 600 }}>{new Date().toLocaleDateString()}</div>
             </div>
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Selected OPD Doctor</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Selected OPD Doctor</div>
               <div style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>
                 {getDoctorLabel(form.assignedDoctorId || selectedDoctorId)}
               </div>
             </div>
           </div>
 
-          <div
-            className="glass-surface"
-            style={{
-              padding: '1rem',
-              borderRadius: '0.75rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.55rem',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
+          <div className="glass-surface bmc-form-section bmc-form-section--compact">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
               <span>Payment Description</span>
               <strong>New Patient Registration Fee</strong>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
               <span>Registration Fee (Admin Controlled)</span>
               <span>
                 {effectiveRegFee.toFixed(2)} {policy.currency || 'ETB'}
               </span>
             </div>
             {effectiveConsultFee > 0 && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
                 <span>OPD Consultation Fee</span>
                 <span>
                   {effectiveConsultFee.toFixed(2)} {policy.currency || 'ETB'}
@@ -892,9 +873,9 @@ export default function PatientRegistrationPage() {
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
-                paddingTop: '0.5rem',
+                paddingTop: '0.4rem',
                 borderTop: '1px solid var(--glass-border)',
-                fontSize: '1.05rem',
+                fontSize: '1rem',
                 fontWeight: 800,
               }}
             >
@@ -905,13 +886,7 @@ export default function PatientRegistrationPage() {
             </div>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-              gap: '0.85rem',
-            }}
-          >
+          <div className="bmc-form-grid bmc-form-grid--2">
             <GlassSelect
               label="Payment Method"
               value={regPaymentMethod}

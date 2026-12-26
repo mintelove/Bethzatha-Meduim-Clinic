@@ -33,6 +33,10 @@ import {
 import { advancedService } from '../../services/advanced.service';
 import AppointmentFilterBar from '../../components/dashboard/AppointmentFilterBar';
 import { receptionService } from '../../services/reception.service';
+import {
+  useOpdDoctors,
+  buildOpdDoctorSelectOptions,
+} from '../../hooks/useOpdDoctors';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
@@ -81,7 +85,12 @@ export default function AppointmentsPage() {
   const canDirectWorkflowRole = isOpdDoctor || isAdmin;
 
   const [appointments, setAppointments] = useState([]);
-  const [doctors, setDoctors] = useState([]);
+  const [apiDoctors, setApiDoctors] = useState([]);
+  const {
+    doctors,
+    loading: doctorsLoading,
+    error: doctorsError,
+  } = useOpdDoctors({ fallbackDoctors: apiDoctors });
   const [counts, setCounts] = useState(null);
   const [todayBucket, setTodayBucket] = useState(() => getClinicTodayYmd());
   const [smsStatus, setSmsStatus] = useState(null);
@@ -189,7 +198,7 @@ export default function AppointmentsPage() {
       });
       if (seq !== loadSeqRef.current) return;
       setAppointments(res.data?.appointments || []);
-      setDoctors(res.data?.doctors || []);
+      setApiDoctors(res.data?.doctors || []);
       setCounts(res.data?.counts || null);
       if (res.data?.todayBucket) setTodayBucket(res.data.todayBucket);
       setSmsStatus(res.data?.smsStatus || null);
@@ -794,7 +803,7 @@ export default function AppointmentsPage() {
 
       {/* Schedule Appointment Modal (explicit date selection required) */}
       <GlassModal isOpen={createOpen} onClose={() => setCreateOpen(false)} title="Schedule Patient Appointment">
-        <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <form onSubmit={handleCreate} className="bmc-form">
           {createError && <GlassNotification type="danger" title="Scheduling Error" message={createError} />}
           <GlassInput
             label="Search Existing Patient"
@@ -821,10 +830,12 @@ export default function AppointmentsPage() {
             required
             value={form.doctorId}
             onChange={(e) => setForm((p) => ({ ...p, doctorId: e.target.value }))}
-            options={[
-              { value: '', label: '— Select OPD doctor —' },
-              ...doctors.map((d) => ({ value: d._id, label: d.displayName || d.username })),
-            ]}
+            options={buildOpdDoctorSelectOptions(doctors, {
+              loading: doctorsLoading,
+              error: doctorsError,
+              includeGeneralQueue: false,
+              placeholderLabel: '— Select OPD doctor —',
+            })}
           />
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
             <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -894,14 +905,18 @@ export default function AppointmentsPage() {
         onClose={() => setEditTarget(null)}
         title={`Edit / Reschedule — ${editTarget?.appointmentNumber || ''}`}
       >
-        <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <form onSubmit={handleSaveEdit} className="bmc-form">
           {editError && <GlassNotification type="danger" title="Update Error" message={editError} />}
           <GlassSelect
             label="Assigned OPD Doctor *"
             required
             value={editForm.doctorId}
             onChange={(e) => setEditForm((p) => ({ ...p, doctorId: e.target.value }))}
-            options={doctors.map((d) => ({ value: d._id, label: d.displayName || d.username }))}
+            options={buildOpdDoctorSelectOptions(doctors, {
+              loading: doctorsLoading,
+              error: doctorsError,
+              includeGeneralQueue: false,
+            })}
           />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: '0.7rem' }}>
             <GlassInput
@@ -951,7 +966,7 @@ export default function AppointmentsPage() {
         title={`Cancel Appointment — ${cancelTarget?.appointmentNumber || ''}`}
       >
         {cancelTarget && (
-          <form onSubmit={handleConfirmCancel} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+          <form onSubmit={handleConfirmCancel} className="bmc-form">
             {cancelError && <GlassNotification type="danger" title="Cancellation Error" message={cancelError} />}
             <GlassNotification
               type="warning"
@@ -991,7 +1006,7 @@ export default function AppointmentsPage() {
         title={`Reactivate Card & Send to OPD — ${checkInTarget?.patientId?.fullName || ''}`}
       >
         {checkInTarget && (
-          <form onSubmit={handleConfirmCheckIn} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+          <form onSubmit={handleConfirmCheckIn} className="bmc-form">
             {(() => {
               const timing = getCheckInTimingHint(checkInTarget);
               return (
@@ -1042,14 +1057,12 @@ export default function AppointmentsPage() {
               label="Send To OPD Doctor *"
               value={checkInForm.doctorId}
               onChange={(e) => setCheckInForm((p) => ({ ...p, doctorId: e.target.value }))}
-              options={(checkInDoctorSearch.trim()
-                ? doctors.filter((d) =>
-                    `${d.displayName || ''} ${d.username || ''}`
-                      .toLowerCase()
-                      .includes(checkInDoctorSearch.trim().toLowerCase())
-                  )
-                : doctors
-              ).map((d) => ({ value: d._id, label: d.displayName || d.username }))}
+              options={buildOpdDoctorSelectOptions(doctors, {
+                search: checkInDoctorSearch,
+                loading: doctorsLoading,
+                error: doctorsError,
+                includeGeneralQueue: false,
+              })}
             />
             <GlassSelect
               label="Priority"

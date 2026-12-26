@@ -52,6 +52,7 @@ export const registerPatientSchema = z.preprocess(
     visitType: z.enum(VISIT_TYPES).optional().default('NEW'),
     priority: z.enum(VISIT_PRIORITIES).optional().default('NORMAL'),
     assignedDoctorId: z.string().regex(objectIdRegex).optional().nullable(),
+    recipientMode: z.enum(['ALL_OPD', 'SPECIFIC_USER', 'DEFAULT_ADMIN']).optional(),
     chiefComplaint: z.string().trim().max(300).optional().default(''),
     includeRegistrationFee: z.boolean().optional().default(true),
     includeConsultationFee: z.boolean().optional().default(true),
@@ -117,6 +118,7 @@ export const createVisitSchema = z.object({
 
 export const sendVisitToOpdSchema = z.object({
   assignedDoctorId: z.string().regex(objectIdRegex, 'Valid doctor ID is required.').optional().nullable(),
+  recipientMode: z.enum(['ALL_OPD', 'SPECIFIC_USER', 'DEFAULT_ADMIN']).optional(),
   priority: z.enum(VISIT_PRIORITIES).optional(),
   chiefComplaint: z.string().trim().max(300).optional(),
 });

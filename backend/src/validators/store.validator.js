@@ -81,6 +81,8 @@ export const profitQuerySchema = z.object({
   timezone: z.string().trim().max(80).optional(),
   category: z.string().trim().max(100).optional(),
   q: z.string().trim().max(100).optional(),
+  format: z.enum(['json', 'pdf']).optional().default('json'),
+  orientation: z.enum(['portrait', 'landscape']).optional(),
 });
 
 export const updateMedicineSchema = createMedicineSchema.partial();
@@ -168,6 +170,47 @@ export const verifyBatchSchema = z.object({
   sellingPrice: z.coerce.number().min(0).optional(),
 });
 
+export const updateBatchSchema = z
+  .object({
+    batchNumber: z.string().trim().min(1, 'Batch number cannot be empty').max(60).optional(),
+    expiryDate: z
+      .string()
+      .trim()
+      .min(4, 'Valid expiry date is required')
+      .refine((v) => !Number.isNaN(new Date(v).getTime()), 'Invalid expiry date format')
+      .optional(),
+    manufactureDate: z
+      .union([
+        z.literal(''),
+        z.null(),
+        z
+          .string()
+          .trim()
+          .refine((v) => !Number.isNaN(new Date(v).getTime()), 'Invalid manufacture date format'),
+      ])
+      .optional(),
+    unitCost: z.coerce.number().min(0, 'Purchase price must be 0 or greater').optional(),
+    purchaseCost: z.coerce.number().min(0, 'Purchase price must be 0 or greater').optional(),
+    sellingPrice: z.union([z.null(), z.literal(''), z.coerce.number().min(0)]).optional(),
+    remainingQuantity: z.coerce.number().int().min(0, 'Quantity must be 0 or greater').max(1000000).optional(),
+    supplierId: z.union([z.null(), z.literal(''), objectId]).optional(),
+    branch: z.string().trim().max(120).optional(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .refine(
+    (d) =>
+      d.batchNumber !== undefined ||
+      d.expiryDate !== undefined ||
+      d.manufactureDate !== undefined ||
+      d.unitCost !== undefined ||
+      d.purchaseCost !== undefined ||
+      d.sellingPrice !== undefined ||
+      d.remainingQuantity !== undefined ||
+      d.supplierId !== undefined ||
+      d.branch !== undefined,
+    { message: 'At least one editable batch field must be provided.' }
+  );
+
 export const updateExpirySettingSchema = z.object({
   expiryAlertDays: z.coerce.number().int().min(1).max(365),
 });
@@ -227,6 +270,7 @@ export const reportQuerySchema = z.object({
   dateRanges: z.any().optional(),
   timezone: z.string().trim().max(80).optional(),
   format: z.enum(['json', 'pdf', 'xlsx']).default('json'),
+  orientation: z.enum(['portrait', 'landscape']).optional(),
 });
 
 export const walkInSaleSchema = z.object({

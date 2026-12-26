@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   FileDown,
@@ -28,6 +28,12 @@ import { buildDateFilterQueryParams, getClinicTodayYmd } from '../../utils/dateF
 import { adminService } from '../../services/admin.service';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
+import {
+  A4FinancialPrintHeader,
+  A4FinancialPrintFooter,
+  A4OrientationSelector,
+  triggerA4BrowserPrint,
+} from '../../components/print/A4FinancialPrintHeader';
 
 const OPS_TYPES = [
   { value: 'PATIENT_REGISTRATION', label: 'Patient Registration Report' },
@@ -89,6 +95,7 @@ const slugify = (s) =>
 
 export default function FinancialOperationalReportsPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const defaultDateFilter = useCallback(() => {
@@ -134,6 +141,7 @@ export default function FinancialOperationalReportsPage() {
   const [opsReport, setOpsReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState('');
+  const [printOrientation, setPrintOrientation] = useState('landscape');
   const [error, setError] = useState('');
 
   const buildFinanceQuery = useCallback(
@@ -184,11 +192,12 @@ export default function FinancialOperationalReportsPage() {
     setExporting(format);
     setError('');
     try {
+      const orientationParam = format === 'pdf' ? { orientation: printOrientation } : {};
       const blob =
         mode === 'FINANCE'
-          ? await adminService.downloadFinancialReport(buildFinanceQuery(), format)
+          ? await adminService.downloadFinancialReport({ ...buildFinanceQuery(), ...orientationParam }, format)
           : await adminService.downloadOperationalReport(
-              { ...buildDateFilterQueryParams(dateFilter), type: opsType },
+              { ...buildDateFilterQueryParams(dateFilter), type: opsType, ...orientationParam },
               format
             );
 
@@ -460,20 +469,30 @@ export default function FinancialOperationalReportsPage() {
             >
               Operational Reports
             </GlassButton>
+            <GlassButton
+              size="sm"
+              variant="secondary"
+              leftIcon={<TrendingUp size={14} />}
+              onClick={() => navigate('/admin/reports/drug-stock-profit')}
+            >
+              Profit Gain from Drug Stock
+            </GlassButton>
           </div>
         }
       />
 
+      <div className="a4-no-print">
       <GlassDateFilterBar
         value={dateFilter}
         onChange={setDateFilter}
         rightActions={
-          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <A4OrientationSelector value={printOrientation} onChange={setPrintOrientation} />
             <GlassButton
               size="sm"
               variant="secondary"
               leftIcon={<Printer size={15} />}
-              onClick={() => window.print()}
+              onClick={() => triggerA4BrowserPrint(printOrientation)}
             >
               Print
             </GlassButton>
@@ -497,12 +516,31 @@ export default function FinancialOperationalReportsPage() {
           </div>
         }
       />
+      </div>
 
       {error && <GlassNotification type="danger" message={error} onDismiss={() => setError('')} />}
+
+      <div className="a4-print-report">
+        <A4FinancialPrintHeader
+          reportTitle={
+            mode === 'FINANCE'
+              ? `Clinic Financial & Revenue Report (${finSection})`
+              : opsReport?.title || 'Operational Report'
+          }
+          subtitle={
+            mode === 'FINANCE'
+              ? `Receptionist Scope: ${finReport?.selectedReceptionist?.label || 'All Receptionists'}`
+              : 'Operational Analytics Report'
+          }
+          period={`${(mode === 'FINANCE' ? finReport?.dateWindow?.startDate : opsReport?.dateWindow?.startDate) || 'All'} to ${(mode === 'FINANCE' ? finReport?.dateWindow?.endDate : opsReport?.dateWindow?.endDate) || 'Present'} (Africa/Addis_Ababa)`}
+          branch="Main Clinic"
+          filtersSummary={mode === 'FINANCE' ? `${paymentMethod} · ${txStatus}` : opsType}
+        />
 
       {mode === 'FINANCE' && (
         <>
           {/* Receptionist, Payment Method, Status & Section Filter Panel */}
+          <div className="a4-no-print">
           <GlassPanel>
             <div
               style={{
@@ -547,7 +585,7 @@ export default function FinancialOperationalReportsPage() {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))',
                 gap: '0.75rem',
                 alignItems: 'end',
               }}
@@ -588,6 +626,7 @@ export default function FinancialOperationalReportsPage() {
               ))}
             </div>
           </GlassPanel>
+          </div>
 
           {/* Primary KPI Summary Cards */}
           <div className="dashboard-grid">
@@ -656,7 +695,7 @@ export default function FinancialOperationalReportsPage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(290px, 100%), 1fr))',
               gap: '1rem',
             }}
           >
@@ -942,6 +981,10 @@ export default function FinancialOperationalReportsPage() {
           />
         </GlassPanel>
       )}
+      <A4FinancialPrintFooter
+        reportTitle={mode === 'FINANCE' ? 'Clinic Financial & Revenue Report' : opsReport?.title || 'Operational Report'}
+      />
+      </div>
     </PageContent>
   );
 }

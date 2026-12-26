@@ -23,6 +23,7 @@ import UltrasoundRequest from '../models/UltrasoundRequest.js';
 import UltrasoundReport from '../models/UltrasoundReport.js';
 import Prescription from '../models/Prescription.js';
 import PrescriptionItem from '../models/PrescriptionItem.js';
+import Admission from '../models/Admission.js';
 import AuditLog from '../models/AuditLog.js';
 import { getOrCreateGlobalSettings } from '../models/Setting.js';
 import { getNextSequence } from '../models/Counter.js';
@@ -129,8 +130,17 @@ export const notifyOpdOfQueuedPatient = async ({
     fromDepartment,
     toDepartment: 'OPD',
     toRole: assignedDoctor?.isActive ? (assignedDoctor.role || ROLES.OPD_DOCTOR) : ROLES.OPD_DOCTOR,
-    fromUserId: actor?._id || visit.registeredBy || null,
+    fromUserId: actor?._id || visit.originalSenderUserId || visit.registeredBy || null,
     toUserId: assignedDoctor?.isActive ? assignedDoctor._id : null,
+    originalSenderUserId: visit.originalSenderUserId || actor?._id || visit.registeredBy || null,
+    recipientMode:
+      visit.recipientMode ||
+      (assignedDoctor?.isActive
+        ? assignedDoctor.role === ROLES.SYSTEM_ADMIN
+          ? 'DEFAULT_ADMIN'
+          : 'SPECIFIC_USER'
+        : 'ALL_OPD'),
+    routingStatus: assignedDoctor?.isActive ? 'SENT' : 'BROADCAST',
     reason:
       reason ||
       (visit.chiefComplaint
@@ -261,6 +271,10 @@ const createVisitAndOptionalInvoice = async ({
         priority: payload.priority || 'NORMAL',
         assignedDepartment: payload.assignedDepartment || 'OPD',
         assignedDoctorId: gateBeforeOpd ? null : payload.assignedDoctorId || null,
+        recipientMode:
+          payload.recipientMode ||
+          (payload.assignedDoctorId ? 'SPECIFIC_USER' : 'ALL_OPD'),
+        originalSenderUserId: actor._id,
         chiefComplaint: payload.chiefComplaint || '',
         status: initialStatus,
         registeredBy: actor._id,
@@ -859,17 +873,17 @@ const isReportVisibleInHistory = (reqDoc, viewerUser) => {
   return false;
 };
 
-const isRadiologyRequestItem = (it = {}) => {
-  if (it.departmentTypeSnapshot === 'RADIOLOGY') return true;
-  const hay = `${it.testCodeSnapshot || ''} ${it.testNameSnapshotEn || ''}`.toUpperCase();
-  return (
-    hay.includes('RAD') ||
-    hay.includes('ULTRASOUND') ||
-    hay.includes('X-RAY') ||
-    hay.includes('XRAY') ||
-    hay.includes('US_')
-  );
+const detectImagingModality = (it = {}) => {
+  const hay = `${it.departmentTypeSnapshot || ''} ${it.testCodeSnapshot || ''} ${it.testNameSnapshotEn || ''}`.toUpperCase();
+  if (/\bCT\b|CT[-_\s]|COMPUTED TOMOGRAPHY/.test(hay)) return 'CT';
+  if (/\bMRI\b|MRI[-_\s]|MAGNETIC RESONANCE/.test(hay)) return 'MRI';
+  if (/X-RAY|XRAY|\bCXR\b|RADIOGRAPH/.test(hay)) return 'XRAY';
+  if (/ULTRASOUND|SONOGRAPH|\bUS_|DOPPLER|ECHO/.test(hay)) return 'ULTRASOUND';
+  if (it.departmentTypeSnapshot === 'RADIOLOGY' || /\bRAD\b|RADIOLOGY|IMAGING/.test(hay)) return 'RADIOLOGY';
+  return 'LABORATORY';
 };
+
+const isRadiologyRequestItem = (it = {}) => detectImagingModality(it) !== 'LABORATORY';
 
 export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}) => {
   const patient = await Patient.findById(patientId)
@@ -1133,6 +1147,7 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
 
   // OPD_DOCTOR or SYSTEM_ADMIN clinical & diagnostic records
   const [
+    settings,
     visits,
     allergies,
     vitals,
@@ -1144,7 +1159,9 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
     ultrasoundReports,
     prescriptions,
     appointments,
+    rawAdmissions,
   ] = await Promise.all([
+    getOrCreateGlobalSettings(),
     PatientVisit.find({ patientId })
       .sort({ createdAt: -1 })
       .populate('registeredBy', 'username displayName')
@@ -1187,14 +1204,46 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
       .sort({ scheduledAt: -1 })
       .populate('doctorId', 'username displayName')
       .lean(),
+    Admission.find({ patientId })
+      .sort({ admittedAt: -1, createdAt: -1 })
+      .populate('admittingDoctorId', 'username displayName')
+      .populate('dischargedBy', 'username displayName')
+      .populate('extensionHistory.extendedBy', 'username displayName')
+      .populate('invoiceId', 'invoiceNumber status totalAmount paidAmount balanceAmount paidAt')
+      .lean(),
   ]);
 
   const reqIds = labRequests.map((r) => r._id);
   const rxIds = prescriptions.map((p) => p._id);
-  const [labItems, rxItems] = await Promise.all([
+  const admissionInvoiceIds = rawAdmissions
+    .map((a) => a.invoiceId?._id || a.invoiceId)
+    .filter(Boolean);
+  const [labItems, rxItems, admissionPayments] = await Promise.all([
     reqIds.length ? LaboratoryRequestItem.find({ labRequestId: { $in: reqIds } }).lean() : Promise.resolve([]),
     rxIds.length ? PrescriptionItem.find({ prescriptionId: { $in: rxIds } }).lean() : Promise.resolve([]),
+    admissionInvoiceIds.length
+      ? Payment.find({ invoiceId: { $in: admissionInvoiceIds } })
+          .sort({ collectedAt: -1 })
+          .populate('collectedBy', 'username displayName')
+          .populate('receiptId', 'receiptNumber issuedAt')
+          .lean()
+      : Promise.resolve([]),
   ]);
+
+  const admPayByInv = new Map();
+  for (const pay of admissionPayments) {
+    const invKey = String(pay.invoiceId);
+    if (!admPayByInv.has(invKey)) admPayByInv.set(invKey, []);
+    admPayByInv.get(invKey).push(pay);
+  }
+
+  const admissions = rawAdmissions.map((adm) => {
+    const invIdStr = adm.invoiceId?._id ? String(adm.invoiceId._id) : adm.invoiceId ? String(adm.invoiceId) : '';
+    return {
+      ...adm,
+      payments: invIdStr ? admPayByInv.get(invIdStr) || [] : [],
+    };
+  });
 
   const visitById = new Map(visits.map((v) => [String(v._id), v]));
 
@@ -1212,15 +1261,18 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
             )
           : null) ||
         null;
+      const modality = detectImagingModality(it);
       return {
         ...it,
-        isRadiology: isRadiologyRequestItem(it),
+        modality,
+        isRadiology: modality !== 'LABORATORY',
         result: canViewFinal && matched ? { ...matched, resultStatus: 'FINALIZED' } : null,
       };
     });
     const v = visitById.get(String(req.visitId));
     const safeReq = [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role) ? req : (({ invoiceId, ...rest }) => rest)(req);
     const finalizedItemsCount = items.filter((it) => Boolean(it.result)).length;
+    const modalities = [...new Set(items.map((it) => it.modality))];
     return {
       ...safeReq,
       visitNumber: v?.visitNumber || null,
@@ -1228,11 +1280,16 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
       hasFinalizedResults: finalizedItemsCount > 0,
       reportAccessRestricted: !canViewFinal,
       hasRadiology: items.some((it) => it.isRadiology),
+      hasCt: modalities.includes('CT'),
+      hasMri: modalities.includes('MRI'),
+      modalities,
       items,
     };
   });
 
   const radiologyReports = structuredLabRequests.filter((r) => r.hasRadiology);
+  const ctReports = structuredLabRequests.filter((r) => r.hasCt);
+  const mriReports = structuredLabRequests.filter((r) => r.hasMri);
 
   const structuredPrescriptions = prescriptions.map((rx) => ({
     ...rx,
@@ -1328,11 +1385,154 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
       ultrasoundRequests: ultrasoundRequests.filter((ur) => String(ur.visitId) === vId),
       ultrasoundReports: ultrasoundReports.filter((u) => String(u.visitId) === vId),
       prescriptions: structuredPrescriptions.filter((p) => String(p.visitId) === vId),
+      admissions: admissions.filter((a) => String(a.visitId) === vId),
       ...([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)
         ? { invoices: (adminFinance.invoices || []).filter((inv) => String(inv.visitId) === vId) }
         : {}),
     };
   });
+
+  // Build unified chronological clinical timeline (newest first) for filtering & nested full previews
+  const unifiedTimeline = [];
+  for (const c of consultations) {
+    const v = visitById.get(String(c.visitId));
+    const visitDiag = diagnoses.filter((d) => String(d.visitId) === String(c.visitId));
+    unifiedTimeline.push({
+      id: `tl-consult-${c._id}`,
+      entityType: 'CONSULTATION',
+      entityId: String(c._id),
+      visitId: String(c.visitId || ''),
+      visitNumber: v?.visitNumber || '',
+      recordType: 'OPD Consultation',
+      category: 'CONSULTATION',
+      timestamp: c.finalizedAt || c.updatedAt || c.createdAt,
+      providerName: c.doctorId?.displayName || c.doctorId?.username || 'OPD Doctor',
+      status: c.clinicalStatus || 'DRAFT',
+      title: c.chiefComplaint || visitDiag[0]?.description || `OPD Consultation (${v?.visitNumber || ''})`,
+      previewText: [
+        c.chiefComplaint ? `CC: ${c.chiefComplaint}` : '',
+        visitDiag.length ? `Dx: ${visitDiag.map((d) => d.description || d.diagnosisName).join(', ')}` : '',
+        c.assessment ? `Assessment: ${c.assessment}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'Clinical consultation record',
+    });
+  }
+  for (const vt of vitals) {
+    const v = visitById.get(String(vt.visitId));
+    unifiedTimeline.push({
+      id: `tl-vitals-${vt._id}`,
+      entityType: 'VITALS',
+      entityId: String(vt._id),
+      visitId: String(vt.visitId || ''),
+      visitNumber: v?.visitNumber || '',
+      recordType: 'Vital Signs',
+      category: 'VITALS',
+      timestamp: vt.recordedAt || vt.createdAt,
+      providerName: vt.recordedBy?.displayName || vt.recordedBy?.username || 'Clinical Staff',
+      status: 'RECORDED',
+      title: `Vital Signs (${v?.visitNumber || 'Encounter'})`,
+      previewText: `BP ${vt.bloodPressureSystolic ?? '—'}/${vt.bloodPressureDiastolic ?? '—'} mmHg · Temp ${vt.temperatureC ?? '—'} °C · Pulse ${vt.pulseBpm ?? vt.pulseRate ?? '—'} bpm · SpO2 ${vt.spo2Percent ?? vt.oxygenSaturation ?? '—'}%`,
+    });
+  }
+  for (const lr of structuredLabRequests) {
+    const isCt = lr.hasCt;
+    const isMri = lr.hasMri;
+    const isRad = lr.hasRadiology;
+    const recCategory = isCt ? 'CT' : isMri ? 'MRI' : isRad ? 'RADIOLOGY' : 'LAB_REPORT';
+    const recLabel = isCt
+      ? 'CT Report'
+      : isMri
+        ? 'MRI Report'
+        : isRad
+          ? 'Radiology Report'
+          : 'Laboratory Report';
+    const testNames = (lr.items || []).map((i) => i.testNameSnapshotEn).filter(Boolean);
+    unifiedTimeline.push({
+      id: `tl-lab-${lr._id}`,
+      entityType: 'LAB_REQUEST',
+      entityId: String(lr._id),
+      visitId: String(lr.visitId || ''),
+      visitNumber: lr.visitNumber || '',
+      recordType: recLabel,
+      category: recCategory,
+      timestamp: lr.completedAt || lr.updatedAt || lr.createdAt,
+      providerName: lr.orderedByDoctorId?.displayName || lr.orderedByDoctorId?.username || 'Laboratory',
+      status: lr.workflowStatus || 'PENDING',
+      title: `${lr.requestNumber} — ${testNames.slice(0, 3).join(', ') || recLabel}${testNames.length > 3 ? ` (+${testNames.length - 3})` : ''}`,
+      previewText: `${testNames.length} test(s) · Status: ${lr.workflowStatus}${lr.hasFinalizedResults ? ' · Finalized results available' : ''}`,
+    });
+  }
+  for (const us of ultrasoundReports) {
+    const v = visitById.get(String(us.visitId));
+    unifiedTimeline.push({
+      id: `tl-us-${us._id}`,
+      entityType: 'ULTRASOUND_REPORT',
+      entityId: String(us._id),
+      visitId: String(us.visitId || ''),
+      visitNumber: v?.visitNumber || '',
+      recordType: 'Ultrasound Report',
+      category: 'ULTRASOUND',
+      timestamp: us.finalizedAt || us.examinationDate || us.updatedAt || us.createdAt,
+      providerName: us.doctorId?.displayName || us.doctorId?.username || 'Sonographer / OPD Doctor',
+      status: us.reportStatus || us.status || 'DRAFT',
+      title: `${us.reportNumber || ''} — ${us.reportTitle || us.examinationType || 'Ultrasound Examination'}`,
+      previewText: us.impression || us.findings || us.clinicalIndication || 'Ultrasound examination report',
+    });
+  }
+  for (const rx of structuredPrescriptions) {
+    const medSummary = (rx.items || [])
+      .map((i) => `${i.medicineName}${i.strength ? ` ${i.strength}` : ''}`)
+      .filter(Boolean);
+    unifiedTimeline.push({
+      id: `tl-rx-${rx._id}`,
+      entityType: 'PRESCRIPTION',
+      entityId: String(rx._id),
+      visitId: String(rx.visitId || ''),
+      visitNumber: rx.visitNumber || '',
+      recordType: 'Prescription',
+      category: 'PRESCRIPTION',
+      timestamp: rx.issuedAt || rx.createdAt,
+      providerName: rx.doctorId?.displayName || rx.prescribingDoctorName || 'OPD Doctor',
+      status: rx.dispenseStatus || rx.prescriptionStatus || 'SUBMITTED',
+      title: `${rx.prescriptionNumber} — ${medSummary.slice(0, 3).join(', ') || 'Medication Order'}${medSummary.length > 3 ? ` (+${medSummary.length - 3})` : ''}`,
+      previewText: `${(rx.items || []).length} medicine(s) · ${rx.prescriptionMethod || 'CLINIC_PHARMACY'} · Payment: ${rx.paymentStatus || '—'} · Dispense: ${rx.dispenseStatus || '—'}`,
+    });
+  }
+  for (const adm of admissions) {
+    const v = visitById.get(String(adm.visitId));
+    unifiedTimeline.push({
+      id: `tl-adm-${adm._id}`,
+      entityType: 'ADMISSION',
+      entityId: String(adm._id),
+      visitId: String(adm.visitId || ''),
+      visitNumber: v?.visitNumber || '',
+      recordType: 'Clinic Admission',
+      category: 'ADMISSION',
+      timestamp: adm.admittedAt || adm.createdAt,
+      providerName: adm.admittingDoctorId?.displayName || adm.admittingDoctorId?.username || 'OPD Doctor',
+      status: adm.admissionStatus || 'ADMITTED',
+      title: `${adm.admissionNumber} — Room ${adm.roomNumberSnapshot} / Bed ${adm.bedNumberSnapshot}`,
+      previewText: `${adm.billableDays || 1} day(s) @ ${Number(adm.dailyRateSnapshot || 0).toFixed(0)} ${adm.currencySnapshot || 'ETB'}/day · Total: ${Number(adm.totalAdmissionFee || 0).toFixed(2)} · Balance: ${Number(adm.remainingBalance || 0).toFixed(2)} (${adm.paymentStatus})`,
+    });
+    if (adm.actualDischargeAt) {
+      unifiedTimeline.push({
+        id: `tl-disc-${adm._id}`,
+        entityType: 'ADMISSION',
+        entityId: String(adm._id),
+        visitId: String(adm.visitId || ''),
+        visitNumber: v?.visitNumber || '',
+        recordType: 'Discharge Record',
+        category: 'DISCHARGE',
+        timestamp: adm.actualDischargeAt,
+        providerName: adm.dischargedBy?.displayName || adm.dischargedBy?.username || 'OPD Doctor',
+        status: 'DISCHARGED',
+        title: `Discharged — ${adm.admissionNumber} (Bed ${adm.bedNumberSnapshot})`,
+        previewText: adm.dischargeNotes || `Released from Room ${adm.roomNumberSnapshot} / Bed ${adm.bedNumberSnapshot}`,
+      });
+    }
+  }
+  unifiedTimeline.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
 
   const followUpRecommendations = [
     ...consultations
@@ -1390,17 +1590,33 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
 
   const payload = {
     accessScope,
+    clinicInfo: {
+      clinicNameEn: settings?.clinicNameEn || 'Bethzatha Medium Clinic',
+      address: settings?.address || '',
+      phone: settings?.phone || '',
+      email: settings?.email || '',
+      currency: settings?.currency || 'ETB',
+      timezone: settings?.timezone || 'Africa/Addis_Ababa',
+    },
     patient,
     currentStatus,
     latestActivity,
     activityTimeline,
+    unifiedTimeline,
     servicePaymentSummary,
     summary: {
       totalVisits: visits.length,
       totalConsultations: consultations.length,
+      totalVitalSigns: vitals.length,
       totalLabRequests: structuredLabRequests.length,
+      totalRadiologyReports: radiologyReports.length,
+      totalCtReports: ctReports.length,
+      totalMriReports: mriReports.length,
       totalPrescriptions: structuredPrescriptions.length,
       totalUltrasounds: ultrasoundReports.length,
+      totalAdmissions: admissions.length,
+      activeAdmissionsCount: admissions.filter((a) => !['DISCHARGED', 'CANCELLED'].includes(a.admissionStatus)).length,
+      totalAdmissionExtensions: admissions.reduce((acc, a) => acc + (a.extensionHistory?.length || 0), 0),
       activeAllergiesCount: allergies.filter((a) => a.status === 'ACTIVE').length,
       ...([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)
         ? {
@@ -1419,9 +1635,12 @@ export const getRoleScopedPatientHistory = async (patientId, actor, reqMeta = {}
     diagnoses,
     labRequests: structuredLabRequests,
     radiologyReports,
+    ctReports,
+    mriReports,
     ultrasoundRequests,
     ultrasoundReports,
     prescriptions: structuredPrescriptions,
+    admissions,
   };
 
   if ([ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(role)) {
@@ -1504,7 +1723,20 @@ export const sendVisitToOpd = async (visitId, payload = {}, actor, reqMeta = {})
   }
 
   let assignedDoctor = null;
-  if (payload.assignedDoctorId) {
+  if (payload.recipientMode === 'DEFAULT_ADMIN') {
+    assignedDoctor = await User.findOne({ role: ROLES.SYSTEM_ADMIN, isActive: true })
+      .select('_id username displayName role isActive')
+      .sort({ createdAt: 1 })
+      .lean();
+    if (!assignedDoctor) {
+      throw new ApiError(400, 'INVALID_DOCTOR', 'No active Default Admin account configured.');
+    }
+    visit.assignedDoctorId = assignedDoctor._id;
+    visit.recipientMode = 'DEFAULT_ADMIN';
+  } else if (payload.recipientMode === 'ALL_OPD') {
+    visit.assignedDoctorId = null;
+    visit.recipientMode = 'ALL_OPD';
+  } else if (payload.assignedDoctorId) {
     assignedDoctor = await User.findById(payload.assignedDoctorId).lean();
     if (
       !assignedDoctor ||
@@ -1514,6 +1746,11 @@ export const sendVisitToOpd = async (visitId, payload = {}, actor, reqMeta = {})
       throw new ApiError(400, 'INVALID_DOCTOR', 'Selected OPD physician is invalid or inactive.');
     }
     visit.assignedDoctorId = assignedDoctor._id;
+    visit.recipientMode =
+      assignedDoctor.role === ROLES.SYSTEM_ADMIN ? 'DEFAULT_ADMIN' : 'SPECIFIC_USER';
+  }
+  if (!visit.originalSenderUserId && actor?._id) {
+    visit.originalSenderUserId = actor._id;
   }
 
   if (payload.priority) visit.priority = payload.priority;

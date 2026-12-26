@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
+import AutosaveStatusIndicator from '../../components/opd/AutosaveStatusIndicator';
 import {
   ArrowLeft,
   ScanLine,
@@ -15,7 +16,11 @@ import {
   Trash2,
   Upload,
   Eye,
+  Printer,
   FileSpreadsheet,
+  FileText,
+  ClipboardList,
+  Layers,
   AlertTriangle,
   Sparkles,
 } from 'lucide-react';
@@ -37,13 +42,34 @@ import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
 import UltrasoundReportPreviewModal from '../../components/opd/UltrasoundReportPreviewModal';
 import OpdSectionPreviewModal from '../../components/opd/OpdSectionPreviewModal';
+import StandardUltrasoundTemplatePanel from '../../components/opd/StandardUltrasoundTemplatePanel';
+import {
+  ETU_ULTRASOUND_TEMPLATES,
+  findEtuUltrasoundTemplate,
+  matchEtuUltrasoundTemplateByExamType,
+} from '../../constants/etuUltrasoundTemplates';
+import {
+  convertReportFieldsToWordHtml,
+  extractPlainTextFromHtml,
+  sanitizeReportHtml,
+} from '../../utils/sanitizeReportHtml';
 import { opdService } from '../../services/opd.service';
 import { receptionService } from '../../services/reception.service';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
 
+const WordStyleUltrasoundEditor = lazy(() =>
+  import('../../components/opd/WordStyleUltrasoundEditor')
+);
+
 const CUSTOM_EXAM_OPTION = '__CUSTOM_ULTRASOUND__';
+
+const REPORT_MODES = {
+  STANDARD: 'STANDARD_TEMPLATE',
+  WORD: 'WORD_EDITOR',
+  STRUCTURED: 'STRUCTURED_TEMPLATE',
+};
 
 const DEFAULT_EXAM_TYPES = [
   'Abdominal Ultrasound',
@@ -57,6 +83,10 @@ const DEFAULT_EXAM_TYPES = [
 ];
 
 const EMPTY_FORM = {
+  reportMode: REPORT_MODES.STANDARD,
+  standardTemplateKey: '',
+  standardTemplateCategory: 'Ultrasound',
+  clinicianReviewedTemplate: false,
   templateId: '',
   templateNameSnapshot: '',
   templateVersionSnapshot: null,
@@ -66,9 +96,11 @@ const EMPTY_FORM = {
   examinationDate: '',
   clinicalIndication: '',
   technique: '',
+  comparison: '',
   structuredFindings: [],
   measurements: [],
   findings: '',
+  richReportHtml: '',
   impression: '',
   recommendations: '',
   attachments: [],
@@ -87,12 +119,15 @@ const toLocalDatetimeInput = (val) => {
 
 const serializeDirtyForm = (f) =>
   JSON.stringify({
+    reportMode: f.reportMode || REPORT_MODES.STANDARD,
+    standardTemplateKey: f.standardTemplateKey || '',
     templateId: f.templateId || '',
     reportTitle: f.reportTitle || '',
     examinationType: f.examinationType || '',
     customExaminationType: f.customExaminationType || '',
     clinicalIndication: f.clinicalIndication || '',
     technique: f.technique || '',
+    comparison: f.comparison || '',
     structuredFindings: (f.structuredFindings || []).map((s) => ({
       key: s.key,
       title: s.title,
@@ -104,6 +139,7 @@ const serializeDirtyForm = (f) =>
       value: m.value || '',
     })),
     findings: f.findings || '',
+    richReportHtml: f.richReportHtml || '',
     impression: f.impression || '',
     recommendations: f.recommendations || '',
     attachmentsCount: (f.attachments || []).length,
@@ -114,7 +150,9 @@ const hasFormClinicalContent = (f) => {
   if (
     f.clinicalIndication?.trim() ||
     f.technique?.trim() ||
+    f.comparison?.trim() ||
     f.findings?.trim() ||
+    extractPlainTextFromHtml(f.richReportHtml || '').length > 0 ||
     f.impression?.trim() ||
     f.recommendations?.trim() ||
     (f.attachments || []).length > 0
@@ -131,7 +169,74 @@ const isUntouchedPlaceholder = (val) =>
   (/^\s*enter\s+(finding|measurement|clinical|concise|follow-up|examination)/i.test(val) ||
     /^\s*\[enter\b/i.test(val));
 
-export default function OpdUltrasoundPage() {
+const getDraftStorageKey = (patientId, visitId) =>
+  patientId && visitId ? `bmc_us_draft:${patientId}:${visitId}` : '';
+
+const readLocalDraft = (patientId, visitId) => {
+  const key = getDraftStorageKey(patientId, visitId);
+  if (!key || typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeLocalDraft = (patientId, visitId, formState) => {
+  const key = getDraftStorageKey(patientId, visitId);
+  if (!key || typeof sessionStorage === 'undefined') return;
+  try {
+    const payload = {
+      reportMode: formState.reportMode || REPORT_MODES.STANDARD,
+      standardTemplateKey: formState.standardTemplateKey || '',
+      standardTemplateCategory: formState.standardTemplateCategory || 'Ultrasound',
+      clinicianReviewedTemplate: Boolean(formState.clinicianReviewedTemplate),
+      templateId: formState.templateId || '',
+      templateNameSnapshot: formState.templateNameSnapshot || '',
+      templateVersionSnapshot: formState.templateVersionSnapshot || null,
+      reportTitle: formState.reportTitle || '',
+      examinationType: formState.examinationType || 'Abdominal Ultrasound',
+      customExaminationType: formState.customExaminationType || '',
+      examinationDate: formState.examinationDate || '',
+      clinicalIndication: formState.clinicalIndication || '',
+      technique: formState.technique || '',
+      comparison: formState.comparison || '',
+      structuredFindings: formState.structuredFindings || [],
+      measurements: formState.measurements || [],
+      findings: formState.findings || '',
+      richReportHtml: formState.richReportHtml || '',
+      impression: formState.impression || '',
+      recommendations: formState.recommendations || '',
+      savedAt: Date.now(),
+    };
+    sessionStorage.setItem(key, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+};
+
+const clearLocalDraft = (patientId, visitId) => {
+  const key = getDraftStorageKey(patientId, visitId);
+  if (!key || typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+};
+
+export default function OpdUltrasoundPage({
+  embedded = false,
+  embeddedPatient = null,
+  embeddedVisit = null,
+  embeddedUsRequestId = '',
+  embeddedReportId = '',
+  onReportSaved = null,
+  onAutosaveStatusChange = null,
+} = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -144,6 +249,13 @@ export default function OpdUltrasoundPage() {
   const [clinicInfo, setClinicInfo] = useState(null);
   const [templates, setTemplates] = useState([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
+
+  // Option A — ETU Standard Ultrasound Templates state (DEFAULT mode)
+  const [standardTemplates, setStandardTemplates] = useState(ETU_ULTRASOUND_TEMPLATES);
+  const [etuSubCategory, setEtuSubCategory] = useState('All');
+  const [etuQuickFilter, setEtuQuickFilter] = useState('');
+  const [standardTemplateConfirm, setStandardTemplateConfirm] = useState(null);
+  const [modeSwitchConfirm, setModeSwitchConfirm] = useState(null);
 
   const [queueVisits, setQueueVisits] = useState([]);
   const [ultrasoundRequestsQueue, setUltrasoundRequestsQueue] = useState([]);
@@ -164,6 +276,9 @@ export default function OpdUltrasoundPage() {
     return initial;
   });
   const savedSnapshotRef = useRef('');
+  if (!savedSnapshotRef.current) {
+    savedSnapshotRef.current = serializeDirtyForm(form);
+  }
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -176,6 +291,92 @@ export default function OpdUltrasoundPage() {
   const [amendReason, setAmendReason] = useState('');
   const [templateConfirm, setTemplateConfirm] = useState(null);
   const [unsavedBackOpen, setUnsavedBackOpen] = useState(false);
+  const [restoredLocalDraft, setRestoredLocalDraft] = useState(false);
+  const [dbAutosaveStatus, setDbAutosaveStatus] = useState('idle');
+  const [dbAutosaveAt, setDbAutosaveAt] = useState(null);
+  const [dbAutosaveError, setDbAutosaveError] = useState('');
+  const dbAutosaveSeqRef = useRef(0);
+  const dbAutosaveInFlightRef = useRef(false);
+  const dbAutosavePendingRef = useRef(null);
+  const dbAutosaveTimerRef = useRef(null);
+  const lastSavedDbSerializedRef = useRef('');
+
+  const updateUsAutosaveStatus = useCallback(
+    (nextStatus, ts = null, errMsg = '') => {
+      setDbAutosaveStatus(nextStatus);
+      if (ts) setDbAutosaveAt(ts);
+      setDbAutosaveError(errMsg || '');
+      onAutosaveStatusChange?.(nextStatus, 'ultrasound', ts, errMsg);
+    },
+    [onAutosaveStatusChange]
+  );
+
+  const flushUltrasoundDraftToDb = useCallback(
+    async ({ overrideVisitId = null, overridePatientId = null, overrideForm = null } = {}) => {
+      if (dbAutosaveTimerRef.current) {
+        window.clearTimeout(dbAutosaveTimerRef.current);
+        dbAutosaveTimerRef.current = null;
+      }
+      const targetVisitId = overrideVisitId || dbAutosavePendingRef.current?.visitId || selectedVisitId;
+      const targetPatientId = overridePatientId || dbAutosavePendingRef.current?.patientId || selectedPatient?._id;
+      const draftForm = overrideForm || dbAutosavePendingRef.current?.form;
+      if (!targetVisitId || !targetPatientId || !draftForm) return false;
+      if (typeof opdService.saveWorkspaceDraft !== 'function') return false;
+      if (dbAutosaveInFlightRef.current) return false;
+
+      const seq = dbAutosavePendingRef.current?.seq || ++dbAutosaveSeqRef.current;
+      const payloadData = {
+        reportMode: draftForm.reportMode || REPORT_MODES.STANDARD,
+        standardTemplateKey: draftForm.standardTemplateKey || '',
+        standardTemplateCategory: draftForm.standardTemplateCategory || 'Ultrasound',
+        clinicianReviewedTemplate: Boolean(draftForm.clinicianReviewedTemplate),
+        templateId: draftForm.templateId || '',
+        templateNameSnapshot: draftForm.templateNameSnapshot || '',
+        templateVersionSnapshot: draftForm.templateVersionSnapshot || null,
+        reportTitle: draftForm.reportTitle || '',
+        examinationType: draftForm.examinationType || 'Abdominal Ultrasound',
+        customExaminationType: draftForm.customExaminationType || '',
+        examinationDate: draftForm.examinationDate || '',
+        clinicalIndication: draftForm.clinicalIndication || '',
+        technique: draftForm.technique || '',
+        comparison: draftForm.comparison || '',
+        structuredFindings: draftForm.structuredFindings || [],
+        measurements: draftForm.measurements || [],
+        findings: draftForm.findings || '',
+        richReportHtml: draftForm.richReportHtml || '',
+        impression: draftForm.impression || '',
+        recommendations: draftForm.recommendations || '',
+        ultrasoundRequestId: selectedUltrasoundRequestId || '',
+        activeReportId: activeReport?._id || '',
+      };
+
+      dbAutosaveInFlightRef.current = true;
+      updateUsAutosaveStatus('saving');
+      try {
+        const res = await opdService.saveWorkspaceDraft(targetVisitId, {
+          patientId: targetPatientId,
+          activeTab: 'ultrasound',
+          section: 'ultrasound',
+          data: payloadData,
+          clientSeq: seq,
+        });
+        const savedAt = res?.draft?.lastSavedAt || res?.draft?.updatedAt || new Date().toISOString();
+        lastSavedDbSerializedRef.current = `${targetVisitId}:${serializeDirtyForm(draftForm)}`;
+        if (dbAutosavePendingRef.current?.seq === seq) {
+          dbAutosavePendingRef.current = null;
+        }
+        updateUsAutosaveStatus('saved', savedAt, '');
+        return true;
+      } catch (err) {
+        const msg = err?.response?.data?.message || err?.message || 'Failed to save ultrasound draft.';
+        updateUsAutosaveStatus('error', null, msg);
+        return false;
+      } finally {
+        dbAutosaveInFlightRef.current = false;
+      }
+    },
+    [selectedVisitId, selectedPatient?._id, selectedUltrasoundRequestId, activeReport?._id, updateUsAutosaveStatus]
+  );
 
   const isFinalized = activeReport?.reportStatus === 'FINALIZED';
 
@@ -183,21 +384,40 @@ export default function OpdUltrasoundPage() {
     savedSnapshotRef.current = serializeDirtyForm(nextForm);
   }, []);
 
-  useEffect(() => {
-    if (!savedSnapshotRef.current) {
-      savedSnapshotRef.current = serializeDirtyForm(form);
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
   const isDirty = useMemo(() => {
     if (isFinalized) return false;
     return serializeDirtyForm(form) !== savedSnapshotRef.current;
   }, [form, isFinalized]);
 
+  const reportMode = form.reportMode || REPORT_MODES.STANDARD;
+
   const resolvedExamType =
-    form.examinationType === CUSTOM_EXAM_OPTION
-      ? form.customExaminationType.trim()
-      : form.examinationType;
+    reportMode === REPORT_MODES.STANDARD
+      ? form.reportTitle?.trim() ||
+        (form.examinationType === CUSTOM_EXAM_OPTION
+          ? form.customExaminationType.trim()
+          : form.examinationType) ||
+        'Abdominal Ultrasound'
+      : form.examinationType === CUSTOM_EXAM_OPTION
+        ? form.customExaminationType.trim()
+        : form.examinationType;
+
+  const loadedStandardTemplate = useMemo(
+    () =>
+      standardTemplates.find(
+        (t) => (t.key || t.id) === form.standardTemplateKey
+      ) || findEtuUltrasoundTemplate(form.standardTemplateKey),
+    [standardTemplates, form.standardTemplateKey]
+  );
+
+  const isStandardTemplateEdited = useMemo(() => {
+    if (!loadedStandardTemplate) return false;
+    return (
+      String(form.findings || '').trim() !== String(loadedStandardTemplate.findings || '').trim() ||
+      String(form.impression || '').trim() !== String(loadedStandardTemplate.impression || '').trim() ||
+      String(form.clinicalIndication || '').trim() !== String(loadedStandardTemplate.clinicalInformation || '').trim()
+    );
+  }, [loadedStandardTemplate, form.findings, form.impression, form.clinicalIndication]);
 
   const findTemplateForExam = useCallback(
     (examTypeName, tplList = templates) => {
@@ -232,11 +452,24 @@ export default function OpdUltrasoundPage() {
         .join('\n')
         .trim();
       const rawFindings = String(report.findings || '').trim();
+      const inferredMode =
+        report.reportMode ||
+        (report.richReportHtml && String(report.richReportHtml).trim()
+          ? REPORT_MODES.WORD
+          : structuredList.length > 0 || (report.measurements || []).length > 0
+            ? REPORT_MODES.STRUCTURED
+            : REPORT_MODES.STANDARD);
       const extraNotes =
-        structuredList.length > 0 && rawFindings === compiledSummary ? '' : report.findings || '';
+        inferredMode === REPORT_MODES.STRUCTURED && structuredList.length > 0 && rawFindings === compiledSummary
+          ? ''
+          : report.findings || '';
 
       const nextForm = {
         ...EMPTY_FORM,
+        reportMode: inferredMode,
+        standardTemplateKey: report.standardTemplateKey || '',
+        standardTemplateCategory: report.standardTemplateCategory || 'Ultrasound',
+        clinicianReviewedTemplate: Boolean(report.clinicianReviewedTemplate),
         templateId: report.templateId || '',
         templateNameSnapshot: report.templateNameSnapshot || '',
         templateVersionSnapshot: report.templateVersionSnapshot || null,
@@ -246,6 +479,7 @@ export default function OpdUltrasoundPage() {
         examinationDate: toLocalDatetimeInput(report.examinationDate || report.createdAt),
         clinicalIndication: report.clinicalIndication || '',
         technique: report.technique || '',
+        comparison: report.comparison || '',
         structuredFindings: structuredList,
         measurements: (report.measurements || []).map((m) => ({
           key: m.key || '',
@@ -256,6 +490,7 @@ export default function OpdUltrasoundPage() {
           required: Boolean(m.required),
         })),
         findings: extraNotes,
+        richReportHtml: report.richReportHtml || '',
         impression: report.impression || '',
         recommendations: report.recommendations || '',
         attachments: report.attachments || [],
@@ -295,13 +530,41 @@ export default function OpdUltrasoundPage() {
           const found = (reports || []).find((r) => String(r._id) === String(preferredReportId));
           if (found) {
             populateFormFromReport(found, availableTypes);
+            setRestoredLocalDraft(false);
             return;
           }
           const fetched = await opdService.getUltrasoundReportById(preferredReportId).catch(() => null);
           if (fetched) {
             populateFormFromReport(fetched, availableTypes);
+            setRestoredLocalDraft(false);
             return;
           }
+        }
+
+        // Restore unsaved database draft first (fallback to sessionStorage backup) for this patient + visit
+        const dbWsDraft =
+          chosenVisitId && typeof opdService.getWorkspaceDraft === 'function'
+            ? await opdService.getWorkspaceDraft(chosenVisitId).catch(() => null)
+            : null;
+        const localDraft = dbWsDraft?.ultrasound || readLocalDraft(patientId, chosenVisitId);
+        if (localDraft) {
+          setActiveReport(null);
+          const restoredForm = {
+            ...EMPTY_FORM,
+            ...localDraft,
+            examinationDate: localDraft.examinationDate || toLocalDatetimeInput(),
+          };
+          setForm(restoredForm);
+          lastSavedDbSerializedRef.current = `${chosenVisitId}:${serializeDirtyForm(restoredForm)}`;
+          if (localDraft.ultrasoundRequestId) {
+            setSelectedUltrasoundRequestId(localDraft.ultrasoundRequestId);
+          }
+          setRestoredLocalDraft(true);
+          if (dbWsDraft?.sectionUpdatedAt?.ultrasound) {
+            updateUsAutosaveStatus('saved', dbWsDraft.sectionUpdatedAt.ultrasound, '');
+          }
+        } else {
+          setRestoredLocalDraft(false);
         }
       } catch (err) {
         setFeedback({
@@ -319,16 +582,27 @@ export default function OpdUltrasoundPage() {
       const [meta, tplList, queue, recent, usReqList] = await Promise.all([
         opdService.getUltrasoundMeta().catch(() => ({ types: DEFAULT_EXAM_TYPES, clinicInfo: null })),
         opdService.listUltrasoundTemplates().catch(() => []),
-        opdService.getQueue().catch(() => []),
-        opdService.listUltrasoundReports({ limit: 15 }).catch(() => []),
+        embedded ? Promise.resolve([]) : opdService.getQueue().catch(() => []),
+        embedded
+          ? Promise.resolve([])
+          : opdService.listUltrasoundReports({ limit: 15 }).catch(() => []),
         typeof opdService.listUltrasoundRequests === 'function'
-          ? opdService.listUltrasoundRequests({ limit: 25 }).catch(() => [])
+          ? opdService
+              .listUltrasoundRequests(
+                embedded && embeddedVisit?._id
+                  ? { visitId: embeddedVisit._id, limit: 25 }
+                  : { limit: 25 }
+              )
+              .catch(() => [])
           : Promise.resolve([]),
       ]);
 
       const finalTypes = meta?.types?.length ? meta.types : examTypes;
       if (meta?.types?.length) {
         setExamTypes(meta.types);
+      }
+      if (Array.isArray(meta?.standardTemplates) && meta.standardTemplates.length > 0) {
+        setStandardTemplates(meta.standardTemplates);
       }
       if (meta?.clinicInfo) {
         setClinicInfo(meta.clinicInfo);
@@ -343,6 +617,86 @@ export default function OpdUltrasoundPage() {
       setRecentReports(recent || []);
       const usQueue = Array.isArray(usReqList) ? usReqList : [];
       setUltrasoundRequestsQueue(usQueue);
+
+      if (embedded && embeddedPatient?._id && embeddedVisit?._id) {
+        setSelectedPatient(embeddedPatient);
+        setPatientVisits([embeddedVisit]);
+        setSelectedVisitId(embeddedVisit._id);
+        if (embeddedUsRequestId) {
+          setSelectedUltrasoundRequestId(embeddedUsRequestId);
+        }
+        const reports = await opdService
+          .listUltrasoundReports({ patientId: embeddedPatient._id, limit: 30 })
+          .catch(() => []);
+        setPatientHistoryReports(reports || []);
+
+        if (embeddedReportId) {
+          const found = (reports || []).find((r) => String(r._id) === String(embeddedReportId));
+          if (found) {
+            populateFormFromReport(found, finalTypes);
+            setRestoredLocalDraft(false);
+          } else {
+            const fetched = await opdService.getUltrasoundReportById(embeddedReportId).catch(() => null);
+            if (fetched) {
+              populateFormFromReport(fetched, finalTypes);
+              setRestoredLocalDraft(false);
+            }
+          }
+        } else {
+          const dbWsDraft =
+            embeddedVisit._id && typeof opdService.getWorkspaceDraft === 'function'
+              ? await opdService.getWorkspaceDraft(embeddedVisit._id).catch(() => null)
+              : null;
+          const localDraft = dbWsDraft?.ultrasound || readLocalDraft(embeddedPatient._id, embeddedVisit._id);
+          if (localDraft) {
+            setActiveReport(null);
+            const restoredForm = {
+              ...EMPTY_FORM,
+              ...localDraft,
+              examinationDate: localDraft.examinationDate || toLocalDatetimeInput(),
+            };
+            setForm(restoredForm);
+            lastSavedDbSerializedRef.current = `${embeddedVisit._id}:${serializeDirtyForm(restoredForm)}`;
+            if (localDraft.ultrasoundRequestId) {
+              setSelectedUltrasoundRequestId(localDraft.ultrasoundRequestId);
+            }
+            setRestoredLocalDraft(true);
+            if (dbWsDraft?.sectionUpdatedAt?.ultrasound) {
+              updateUsAutosaveStatus('saved', dbWsDraft.sectionUpdatedAt.ultrasound, '');
+            }
+          } else if (embeddedUsRequestId) {
+            const matchedReq = usQueue.find((r) => String(r._id) === String(embeddedUsRequestId));
+            if (matchedReq) {
+              const matchedEtu = matchEtuUltrasoundTemplateByExamType(
+                matchedReq.examinationType,
+                embeddedPatient?.sex || ''
+              );
+              setForm((prev) => ({
+                ...prev,
+                ...(prev.reportMode === REPORT_MODES.STANDARD && matchedEtu
+                  ? {
+                      standardTemplateKey: matchedEtu.key || matchedEtu.id,
+                      standardTemplateCategory: matchedEtu.subCategory || 'Ultrasound',
+                      templateNameSnapshot: matchedEtu.name,
+                      reportTitle: matchedEtu.examination || matchedReq.examinationType,
+                      technique: matchedEtu.technique || '',
+                      comparison: matchedEtu.comparison || 'None available.',
+                      findings: matchedEtu.findings || '',
+                      impression: matchedEtu.impression || '',
+                      recommendations: matchedEtu.recommendation || '',
+                      clinicianReviewedTemplate: false,
+                    }
+                  : {}),
+                examinationType: finalTypes.includes(matchedReq.examinationType)
+                  ? matchedReq.examinationType
+                  : prev.examinationType,
+                clinicalIndication: matchedReq.clinicalIndication || matchedEtu?.clinicalInformation || prev.clinicalIndication,
+              }));
+            }
+          }
+        }
+        return;
+      }
 
       const qPatientId = searchParams.get('patientId');
       const qVisitId = searchParams.get('visitId');
@@ -380,11 +734,129 @@ export default function OpdUltrasoundPage() {
     } finally {
       setLoading(false);
     }
-  }, [findTemplateForExam, loadPatientContext, searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [embedded, embeddedPatient, embeddedReportId, embeddedUsRequestId, embeddedVisit, findTemplateForExam, loadPatientContext, populateFormFromReport, searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     loadInitial();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync embedded visit/request/report changes cleanly without reloading the entire consultation
+  const embeddedVisitIdRef = useRef(embeddedVisit?._id || '');
+  useEffect(() => {
+    if (!embedded || !embeddedPatient?._id || !embeddedVisit?._id) return;
+    const visitChanged = String(embeddedVisitIdRef.current) !== String(embeddedVisit._id);
+    if (visitChanged) {
+      embeddedVisitIdRef.current = embeddedVisit._id;
+      setSelectedPatient(embeddedPatient);
+      setPatientVisits([embeddedVisit]);
+      setSelectedVisitId(embeddedVisit._id);
+      const localDraft = readLocalDraft(embeddedPatient._id, embeddedVisit._id);
+      if (localDraft) {
+        setActiveReport(null);
+        setForm({
+          ...EMPTY_FORM,
+          ...localDraft,
+          examinationDate: localDraft.examinationDate || toLocalDatetimeInput(),
+        });
+        setRestoredLocalDraft(true);
+      } else {
+        const fresh = {
+          ...EMPTY_FORM,
+          examinationDate: toLocalDatetimeInput(),
+        };
+        setActiveReport(null);
+        setForm(fresh);
+        commitBaselineSnapshot(fresh);
+        setRestoredLocalDraft(false);
+      }
+      opdService
+        .listUltrasoundReports({ patientId: embeddedPatient._id, limit: 30 })
+        .then((reps) => setPatientHistoryReports(reps || []))
+        .catch(() => {});
+    }
+  }, [embedded, embeddedPatient, embeddedVisit, commitBaselineSnapshot]);
+
+  // Handle explicit request/report selection from Consultation Investigation tab
+  useEffect(() => {
+    if (!embedded) return;
+    if (embeddedUsRequestId) {
+      setSelectedUltrasoundRequestId(embeddedUsRequestId);
+    }
+    if (embeddedReportId && String(activeReport?._id || '') !== String(embeddedReportId)) {
+      const localMatch = (patientHistoryReports || []).find(
+        (r) => String(r._id) === String(embeddedReportId)
+      );
+      if (localMatch) {
+        populateFormFromReport(localMatch, examTypes);
+        setRestoredLocalDraft(false);
+      } else {
+        opdService
+          .getUltrasoundReportById(embeddedReportId)
+          .then((rep) => {
+            if (rep) {
+              populateFormFromReport(rep, examTypes);
+              setRestoredLocalDraft(false);
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }, [embedded, embeddedUsRequestId, embeddedReportId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-persist unsaved draft edits to sessionStorage AND debounced MongoDB workspace draft
+  useEffect(() => {
+    if (isFinalized || !selectedPatient?._id || !selectedVisitId) return undefined;
+    if (!isDirty) return undefined;
+    const serialized = `${selectedVisitId}:${serializeDirtyForm(form)}`;
+    if (serialized === lastSavedDbSerializedRef.current) return undefined;
+
+    // Instant local recovery backup
+    const localTimer = window.setTimeout(() => {
+      writeLocalDraft(selectedPatient._id, selectedVisitId, form);
+    }, 200);
+
+    // Debounced database autosave (900ms)
+    const seq = ++dbAutosaveSeqRef.current;
+    dbAutosavePendingRef.current = {
+      seq,
+      visitId: selectedVisitId,
+      patientId: selectedPatient._id,
+      form,
+    };
+    updateUsAutosaveStatus('editing');
+
+    if (dbAutosaveTimerRef.current) {
+      window.clearTimeout(dbAutosaveTimerRef.current);
+    }
+    dbAutosaveTimerRef.current = window.setTimeout(() => {
+      dbAutosaveTimerRef.current = null;
+      flushUltrasoundDraftToDb();
+    }, 900);
+
+    return () => {
+      window.clearTimeout(localTimer);
+      if (dbAutosaveTimerRef.current) {
+        window.clearTimeout(dbAutosaveTimerRef.current);
+        dbAutosaveTimerRef.current = null;
+      }
+    };
+  }, [form, isDirty, isFinalized, selectedPatient, selectedVisitId, flushUltrasoundDraftToDb, updateUsAutosaveStatus]);
+
+  // Flush any pending ultrasound draft when unmounting or hiding the tab
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden' && dbAutosavePendingRef.current) {
+        flushUltrasoundDraftToDb();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (dbAutosavePendingRef.current) {
+        flushUltrasoundDraftToDb();
+      }
+    };
+  }, [flushUltrasoundDraftToDb]);
 
   const refreshUltrasoundQueue = useCallback(
     async (filterOverride = null) => {
@@ -477,6 +949,115 @@ export default function OpdUltrasoundPage() {
     }
   };
 
+  // Option A: Apply an ETU Standard Ultrasound Template cleanly
+  const applyStandardTemplateToEditor = useCallback(
+    (tpl, { startNewReport = false } = {}) => {
+      if (!tpl) return;
+      const examName = tpl.name || tpl.examination || 'Abdominal Ultrasound';
+      const examInList = examTypes.includes(examName);
+      const nextForm = {
+        ...(startNewReport ? EMPTY_FORM : form),
+        reportMode: REPORT_MODES.STANDARD,
+        standardTemplateKey: tpl.key || tpl.id || '',
+        standardTemplateCategory: tpl.subCategory || tpl.category || 'Ultrasound',
+        templateNameSnapshot: tpl.name || tpl.examination || '',
+        clinicianReviewedTemplate: false,
+        reportTitle: tpl.examination || tpl.name || '',
+        examinationType: examInList ? examName : CUSTOM_EXAM_OPTION,
+        customExaminationType: examInList ? '' : examName,
+        examinationDate: startNewReport
+          ? toLocalDatetimeInput()
+          : form.examinationDate || toLocalDatetimeInput(),
+        clinicalIndication: tpl.clinicalInformation || '',
+        technique: tpl.technique || '',
+        comparison: tpl.comparison || 'None available.',
+        findings: tpl.findings || '',
+        impression: tpl.impression || '',
+        recommendations: tpl.recommendation || '',
+        attachments: startNewReport ? [] : form.attachments || [],
+      };
+      if (startNewReport) {
+        setActiveReport(null);
+      }
+      setForm(nextForm);
+      if (startNewReport) {
+        commitBaselineSnapshot(nextForm);
+      }
+      setStandardTemplateConfirm(null);
+      setFeedback({
+        type: 'info',
+        message: `Loaded standard ETU template "${tpl.name}". Review and edit all pre-populated findings for this patient before finalizing.`,
+      });
+    },
+    [commitBaselineSnapshot, examTypes, form]
+  );
+
+  const handleSelectStandardTemplate = (templateKey) => {
+    if (!templateKey) {
+      setForm((prev) => ({ ...prev, standardTemplateKey: '' }));
+      return;
+    }
+    const tpl =
+      standardTemplates.find((t) => (t.key || t.id) === templateKey) ||
+      findEtuUltrasoundTemplate(templateKey);
+    if (!tpl) return;
+
+    const alreadyHasSavedOrEdited =
+      Boolean(activeReport?._id) ||
+      isStandardTemplateEdited ||
+      (!form.standardTemplateKey && hasFormClinicalContent(form));
+
+    if (alreadyHasSavedOrEdited) {
+      setStandardTemplateConfirm(tpl);
+      return;
+    }
+
+    applyStandardTemplateToEditor(tpl, { startNewReport: !activeReport?._id });
+  };
+
+  const handleRequestModeSwitch = (nextMode) => {
+    if (nextMode === reportMode) return;
+    if (isDirty) {
+      setModeSwitchConfirm(nextMode);
+      return;
+    }
+    setForm((prev) => ({ ...prev, reportMode: nextMode }));
+  };
+
+  const handleConfirmModeSwitch = async (saveFirst = false) => {
+    const targetMode = modeSwitchConfirm;
+    if (!targetMode) return;
+    if (saveFirst) {
+      const savedOk = await handleSaveReport('DRAFT');
+      if (!savedOk) return;
+    }
+    setForm((prev) => ({ ...prev, reportMode: targetMode }));
+    setModeSwitchConfirm(null);
+  };
+
+  const handleImportFieldsToWordEditor = () => {
+    const generated = convertReportFieldsToWordHtml({
+      reportTitle: form.reportTitle,
+      examinationType: resolvedExamType,
+      clinicalIndication: form.clinicalIndication,
+      technique: form.technique,
+      comparison: form.comparison,
+      findings: form.findings,
+      structuredFindings: form.structuredFindings,
+      measurements: form.measurements,
+      impression: form.impression,
+      recommendations: form.recommendations,
+    });
+    setForm((prev) => ({
+      ...prev,
+      richReportHtml: generated,
+    }));
+    setFeedback({
+      type: 'info',
+      message: 'Populated Word-style editor from the current report fields. You can now edit and format freely.',
+    });
+  };
+
   // Auto-sync template selector when exam type changes (never overwrites editor fields until doctor clicks Load Report Template)
   const handleExamTypeChange = (nextType) => {
     setForm((p) => ({ ...p, examinationType: nextType }));
@@ -493,6 +1074,7 @@ export default function OpdUltrasoundPage() {
       const examInList = examTypes.includes(tpl.examinationType);
       const nextForm = {
         ...EMPTY_FORM,
+        reportMode: REPORT_MODES.STRUCTURED,
         templateId: tpl._id,
         templateNameSnapshot: tpl.name,
         templateVersionSnapshot: tpl.version || 1,
@@ -564,8 +1146,13 @@ export default function OpdUltrasoundPage() {
   };
 
   const resetToNewReport = () => {
+    if (selectedPatient?._id && selectedVisitId) {
+      clearLocalDraft(selectedPatient._id, selectedVisitId);
+    }
+    setRestoredLocalDraft(false);
     const fresh = {
       ...EMPTY_FORM,
+      reportMode: form.reportMode || REPORT_MODES.STANDARD,
       examinationType: examTypes[0] || 'Abdominal Ultrasound',
       examinationDate: toLocalDatetimeInput(),
     };
@@ -630,53 +1217,92 @@ export default function OpdUltrasoundPage() {
     }
 
     if (targetStatus === 'FINALIZED') {
-      const sections = form.structuredFindings || [];
-      const meas = form.measurements || [];
-      const missingSections = sections.filter((s) => s.required && !s.value?.trim());
-      const missingMeas = meas.filter((m) => m.required && !m.value?.trim());
-      const placeholderViolations = [
-        ...sections.filter((s) => isUntouchedPlaceholder(s.value)).map((s) => s.title),
-        ...meas.filter((m) => isUntouchedPlaceholder(m.value)).map((m) => m.label),
-      ];
-      if (isUntouchedPlaceholder(form.impression)) placeholderViolations.push('Impression / Conclusion');
+      if (reportMode === REPORT_MODES.WORD) {
+        const plainRich = extractPlainTextFromHtml(form.richReportHtml || '');
+        if (plainRich.length < 5 && !form.findings?.trim() && !form.impression?.trim()) {
+          setFeedback({
+            type: 'danger',
+            message: 'Enter or paste ultrasound report content in the Word-Style Editor before finalizing.',
+          });
+          return false;
+        }
+      } else if (reportMode === REPORT_MODES.STANDARD) {
+        if (!form.findings?.trim() || !form.impression?.trim()) {
+          setFeedback({
+            type: 'danger',
+            message: 'Document anatomical findings and impression/conclusion before finalizing.',
+          });
+          return false;
+        }
+        if (
+          loadedStandardTemplate &&
+          !isStandardTemplateEdited &&
+          !form.clinicianReviewedTemplate
+        ) {
+          setFeedback({
+            type: 'warning',
+            message:
+              'Clinical Safety Check: Please edit the pre-populated template findings or check "I have reviewed & verified all findings for this patient" before finalizing.',
+          });
+          return false;
+        }
+      } else {
+        const sections = form.structuredFindings || [];
+        const meas = form.measurements || [];
+        const missingSections = sections.filter((s) => s.required && !s.value?.trim());
+        const missingMeas = meas.filter((m) => m.required && !m.value?.trim());
+        const placeholderViolations = [
+          ...sections.filter((s) => isUntouchedPlaceholder(s.value)).map((s) => s.title),
+          ...meas.filter((m) => isUntouchedPlaceholder(m.value)).map((m) => m.label),
+        ];
+        if (isUntouchedPlaceholder(form.impression)) placeholderViolations.push('Impression / Conclusion');
 
-      if (placeholderViolations.length > 0) {
-        setFeedback({
-          type: 'danger',
-          message: `Replace template placeholder text before finalizing: ${placeholderViolations.join(', ')}.`,
-        });
-        return false;
-      }
-      if (missingSections.length > 0) {
-        setFeedback({
-          type: 'danger',
-          message: `Complete required finding section(s) before finalizing: ${missingSections.map((s) => s.title).join(', ')}.`,
-        });
-        return false;
-      }
-      if (missingMeas.length > 0) {
-        setFeedback({
-          type: 'danger',
-          message: `Enter required measurement(s) before finalizing: ${missingMeas.map((m) => m.label).join(', ')}.`,
-        });
-        return false;
-      }
+        if (placeholderViolations.length > 0) {
+          setFeedback({
+            type: 'danger',
+            message: `Replace template placeholder text before finalizing: ${placeholderViolations.join(', ')}.`,
+          });
+          return false;
+        }
+        if (missingSections.length > 0) {
+          setFeedback({
+            type: 'danger',
+            message: `Complete required finding section(s) before finalizing: ${missingSections.map((s) => s.title).join(', ')}.`,
+          });
+          return false;
+        }
+        if (missingMeas.length > 0) {
+          setFeedback({
+            type: 'danger',
+            message: `Enter required measurement(s) before finalizing: ${missingMeas.map((m) => m.label).join(', ')}.`,
+          });
+          return false;
+        }
 
-      const hasStructuredValue = sections.some((s) => s.value?.trim());
-      if ((!form.findings.trim() && !hasStructuredValue) || !form.impression.trim()) {
-        setFeedback({
-          type: 'danger',
-          message: 'Document sonographic findings and impression/conclusion before finalizing.',
-        });
-        return false;
+        const hasStructuredValue = sections.some((s) => s.value?.trim());
+        if ((!form.findings.trim() && !hasStructuredValue) || !form.impression.trim()) {
+          setFeedback({
+            type: 'danger',
+            message: 'Document sonographic findings and impression/conclusion before finalizing.',
+          });
+          return false;
+        }
       }
     }
 
     setSaving(true);
     setFeedback(null);
     try {
+      const sanitizedWordHtml =
+        reportMode === REPORT_MODES.WORD
+          ? sanitizeReportHtml(form.richReportHtml || '')
+          : sanitizeReportHtml(form.richReportHtml || '');
       const payload = {
         ultrasoundRequestId: selectedUltrasoundRequestId || activeReport?.ultrasoundRequestId || null,
+        reportMode,
+        standardTemplateKey: form.standardTemplateKey || '',
+        standardTemplateCategory: form.standardTemplateCategory || 'Ultrasound',
+        clinicianReviewedTemplate: Boolean(form.clinicianReviewedTemplate || isStandardTemplateEdited),
         templateId: form.templateId || null,
         templateNameSnapshot: form.templateNameSnapshot || '',
         templateVersionSnapshot: form.templateVersionSnapshot || null,
@@ -687,6 +1313,7 @@ export default function OpdUltrasoundPage() {
           : new Date().toISOString(),
         clinicalIndication: form.clinicalIndication,
         technique: form.technique,
+        comparison: form.comparison || '',
         structuredFindings: (form.structuredFindings || []).map((s) => ({
           key: s.key || '',
           title: s.title,
@@ -703,7 +1330,11 @@ export default function OpdUltrasoundPage() {
           referenceNote: m.referenceNote || '',
           required: Boolean(m.required),
         })),
-        findings: form.findings,
+        findings:
+          reportMode === REPORT_MODES.WORD
+            ? extractPlainTextFromHtml(sanitizedWordHtml) || form.findings?.trim() || ''
+            : form.findings,
+        richReportHtml: sanitizedWordHtml,
         impression: form.impression,
         recommendations: form.recommendations,
         attachments: form.attachments || [],
@@ -722,16 +1353,32 @@ export default function OpdUltrasoundPage() {
       }
 
       populateFormFromReport(saved, examTypes);
+      clearLocalDraft(selectedPatient._id, selectedVisitId);
+      dbAutosavePendingRef.current = null;
+      if (dbAutosaveTimerRef.current) {
+        window.clearTimeout(dbAutosaveTimerRef.current);
+        dbAutosaveTimerRef.current = null;
+      }
+      if (typeof opdService.clearWorkspaceDraftSection === 'function') {
+        opdService.clearWorkspaceDraftSection(selectedVisitId, 'ultrasound').catch(() => {});
+      }
+      updateUsAutosaveStatus('saved', new Date().toISOString(), '');
+      setRestoredLocalDraft(false);
       setPreviewOpen(false);
-      setSearchParams(
-        {
-          patientId: selectedPatient._id,
-          visitId: selectedVisitId,
-          reportId: saved._id,
-          ...(selectedUltrasoundRequestId ? { ultrasoundRequestId: selectedUltrasoundRequestId } : {}),
-        },
-        { replace: true, state: location.state }
-      );
+      if (!embedded) {
+        setSearchParams(
+          {
+            patientId: selectedPatient._id,
+            visitId: selectedVisitId,
+            reportId: saved._id,
+            ...(selectedUltrasoundRequestId ? { ultrasoundRequestId: selectedUltrasoundRequestId } : {}),
+          },
+          { replace: true, state: location.state }
+        );
+      }
+      if (typeof onReportSaved === 'function') {
+        onReportSaved(saved);
+      }
 
       const [updatedPatientReps, updatedRecent, updatedUsQueue] = await Promise.all([
         opdService.listUltrasoundReports({ patientId: selectedPatient._id, limit: 30 }),
@@ -779,15 +1426,22 @@ export default function OpdUltrasoundPage() {
     if (!activeReport?._id || !amendReason.trim()) return;
     setSaving(true);
     try {
+      const cleanAmendHtml = sanitizeReportHtml(form.richReportHtml || '');
       const updated = await opdService.amendUltrasoundReport(activeReport._id, {
         reason: amendReason.trim(),
+        reportMode,
         reportTitle: form.reportTitle,
         examinationType: resolvedExamType,
         clinicalIndication: form.clinicalIndication,
         technique: form.technique,
+        comparison: form.comparison || '',
         structuredFindings: form.structuredFindings,
         measurements: form.measurements,
-        findings: form.findings,
+        findings:
+          reportMode === REPORT_MODES.WORD
+            ? extractPlainTextFromHtml(cleanAmendHtml) || form.findings
+            : form.findings,
+        richReportHtml: cleanAmendHtml,
         impression: form.impression,
         recommendations: form.recommendations,
       });
@@ -883,6 +1537,7 @@ export default function OpdUltrasoundPage() {
 
   const previewReportObject = useMemo(
     () => ({
+      reportMode,
       reportNumber: activeReport?.reportNumber || 'Draft (Unsaved)',
       reportTitle: form.reportTitle || `${resolvedExamType || 'ULTRASOUND'} REPORT`,
       templateNameSnapshot: form.templateNameSnapshot,
@@ -892,60 +1547,91 @@ export default function OpdUltrasoundPage() {
         : new Date().toISOString(),
       clinicalIndication: form.clinicalIndication,
       technique: form.technique,
+      comparison: form.comparison || '',
       structuredFindings: form.structuredFindings || [],
       measurements: form.measurements || [],
       findings: form.findings,
+      richReportHtml: form.richReportHtml || '',
       impression: form.impression,
       recommendations: form.recommendations,
       attachments: form.attachments || [],
       reportStatus: activeReport?.reportStatus || 'DRAFT',
       version: activeReport?.version || 1,
     }),
-    [activeReport, form, resolvedExamType]
+    [activeReport, form, reportMode, resolvedExamType]
   );
 
+  const WrapperComponent = embedded ? 'div' : PageContent;
+  const wrapperProps = embedded
+    ? { className: 'us-embedded-workspace', 'data-testid': 'opd-embedded-ultrasound-tab' }
+    : {};
+
   return (
-    <PageContent>
-      {/* Top-left Back Navigation Bar */}
-      <div className="us-top-nav-row">
-        <button
-          type="button"
-          className="us-back-btn"
-          onClick={handleBackClick}
-          aria-label="Back to previous clinical page"
-        >
-          <ArrowLeft size={16} />
-          <span>Back</span>
-        </button>
-
-        {isDirty && (
-          <span
-            className="glass-sidebar__badge"
-            style={{ background: 'rgba(245, 158, 11, 0.16)', color: 'var(--status-warning)' }}
+    <WrapperComponent {...wrapperProps}>
+      {/* Standalone Top-left Back Navigation Bar (hidden when embedded as native OPD Consultation tab) */}
+      {!embedded && (
+        <div className="us-top-nav-row">
+          <button
+            type="button"
+            className="us-back-btn"
+            onClick={handleBackClick}
+            aria-label="Back to previous clinical page"
           >
-            Unsaved Draft Changes
-          </span>
-        )}
-      </div>
+            <ArrowLeft size={16} />
+            <span>Back</span>
+          </button>
 
-      <PageHeader
-        breadcrumb={['OPD Physician', 'Ultrasound Examination']}
-        title="Ultrasound Examination & Clinical Reporting"
-        subtitle="Load exam-specific clinical templates, document patient-verified findings & measurements, preview A4 report, and finalize"
-        actions={
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <AutosaveStatusIndicator
+            compact
+            status={dbAutosaveStatus}
+            lastSavedAt={dbAutosaveAt}
+            lastSavedSection="ultrasound"
+            errorMessage={dbAutosaveError}
+            onRetry={() => flushUltrasoundDraftToDb()}
+          />
+          {restoredLocalDraft && (
+            <span
+              className="glass-sidebar__badge"
+              style={{ background: 'rgba(6, 182, 212, 0.16)', color: 'var(--accent-primary)' }}
+            >
+              Restored Unsaved Draft
+            </span>
+          )}
+        </div>
+      )}
+
+      {embedded && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.5rem',
+            marginBottom: '0.7rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <AutosaveStatusIndicator
+              compact
+              status={dbAutosaveStatus}
+              lastSavedAt={dbAutosaveAt}
+              lastSavedSection="ultrasound"
+              errorMessage={dbAutosaveError}
+              onRetry={() => flushUltrasoundDraftToDb()}
+            />
+            {restoredLocalDraft && (
+              <span
+                className="glass-sidebar__badge"
+                style={{ background: 'rgba(6, 182, 212, 0.16)', color: 'var(--accent-primary)' }}
+              >
+                Restored Saved Draft
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
             <GlassButton size="sm" variant="secondary" leftIcon={<Plus size={14} />} onClick={resetToNewReport}>
               New Examination
-            </GlassButton>
-            <GlassButton
-              size="sm"
-              variant="secondary"
-              data-section-preview="ultrasound"
-              leftIcon={<Eye size={14} />}
-              disabled={!selectedPatient || !selectedVisitId}
-              onClick={() => setUsSectionPreviewOpen(true)}
-            >
-              Preview
             </GlassButton>
             <GlassButton
               size="sm"
@@ -954,24 +1640,58 @@ export default function OpdUltrasoundPage() {
               disabled={!selectedPatient}
               onClick={() => setPreviewOpen(true)}
             >
-              Preview Report
+              Preview A4 Report
             </GlassButton>
-            {selectedVisitId && (
+          </div>
+        </div>
+      )}
+
+      {!embedded && (
+        <PageHeader
+          breadcrumb={['OPD Physician', 'Ultrasound Examination']}
+          title="Ultrasound Examination & Clinical Reporting"
+          subtitle="Load exam-specific clinical templates, document patient-verified findings & measurements, preview A4 report, and finalize"
+          actions={
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <GlassButton size="sm" variant="secondary" leftIcon={<Plus size={14} />} onClick={resetToNewReport}>
+                New Examination
+              </GlassButton>
               <GlassButton
                 size="sm"
-                variant="ghost"
-                onClick={() =>
-                  navigate(`/opd/consultation/${selectedVisitId}?tab=investigations`, {
-                    state: { patientId: selectedPatient?._id || '', visitId: selectedVisitId },
-                  })
-                }
+                variant="secondary"
+                data-section-preview="ultrasound"
+                leftIcon={<Eye size={14} />}
+                disabled={!selectedPatient || !selectedVisitId}
+                onClick={() => setUsSectionPreviewOpen(true)}
               >
-                Open Investigation Requests
+                Preview
               </GlassButton>
-            )}
-          </div>
-        }
-      />
+              <GlassButton
+                size="sm"
+                variant="secondary"
+                leftIcon={<Eye size={14} />}
+                disabled={!selectedPatient}
+                onClick={() => setPreviewOpen(true)}
+              >
+                Preview Report
+              </GlassButton>
+              {selectedVisitId && (
+                <GlassButton
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    navigate(`/opd/consultation/${selectedVisitId}?tab=investigations`, {
+                      state: { patientId: selectedPatient?._id || '', visitId: selectedVisitId },
+                    })
+                  }
+                >
+                  Open Investigation Requests
+                </GlassButton>
+              )}
+            </div>
+          }
+        />
+      )}
 
       {feedback && (
         <GlassNotification type={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />
@@ -1007,7 +1727,7 @@ export default function OpdUltrasoundPage() {
               No ultrasound examination requests match the selected date filter.
             </div>
           ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.65rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '0.65rem' }}>
             {ultrasoundRequestsQueue
               .filter((r) => !['COMPLETED', 'REPORT_FINALIZED', 'CANCELLED'].includes(r.status))
               .map((req) => {
@@ -1080,16 +1800,36 @@ export default function OpdUltrasoundPage() {
                           }
                         }
                         resetToNewReport();
+                        const matchedEtu = matchEtuUltrasoundTemplateByExamType(
+                          req.examinationType,
+                          req.patientId?.sex || ''
+                        );
                         setForm((prev) => ({
                           ...prev,
+                          ...(prev.reportMode === REPORT_MODES.STANDARD && matchedEtu
+                            ? {
+                                standardTemplateKey: matchedEtu.key || matchedEtu.id,
+                                standardTemplateCategory: matchedEtu.subCategory || 'Ultrasound',
+                                templateNameSnapshot: matchedEtu.name,
+                                reportTitle: matchedEtu.examination || req.examinationType,
+                                technique: matchedEtu.technique || '',
+                                comparison: matchedEtu.comparison || 'None available.',
+                                findings: matchedEtu.findings || '',
+                                impression: matchedEtu.impression || '',
+                                recommendations: matchedEtu.recommendation || '',
+                                clinicianReviewedTemplate: false,
+                              }
+                            : {}),
                           examinationType: examTypes.includes(req.examinationType) ? req.examinationType : prev.examinationType,
-                          clinicalIndication: req.clinicalIndication || prev.clinicalIndication,
+                          clinicalIndication: req.clinicalIndication || matchedEtu?.clinicalInformation || prev.clinicalIndication,
                         }));
-                        setSearchParams(
-                          { patientId: pid, visitId: vid, ultrasoundRequestId: req._id },
-                          { replace: true, state: location.state }
-                        );
-                        loadPatientContext(pid, vid, '', examTypes);
+                        if (!embedded) {
+                          setSearchParams(
+                            { patientId: pid, visitId: vid, ultrasoundRequestId: req._id },
+                            { replace: true, state: location.state }
+                          );
+                          loadPatientContext(pid, vid, '', examTypes);
+                        }
                       }}
                     >
                       {isPaid
@@ -1126,9 +1866,10 @@ export default function OpdUltrasoundPage() {
         />
       )}
 
-      {/* Patient Selection & Queue Picker */}
+      {/* Standalone Patient Selection & Queue Picker (hidden when embedded in Consultation Workspace) */}
+      {!embedded && (
       <GlassPanel>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '0.85rem', alignItems: 'end' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: '0.85rem', alignItems: 'end' }}>
           <form onSubmit={handlePatientSearch} style={{ display: 'flex', gap: '0.5rem', alignItems: 'end' }}>
             <div style={{ flex: 1 }}>
               <GlassInput
@@ -1207,12 +1948,13 @@ export default function OpdUltrasoundPage() {
           </div>
         )}
       </GlassPanel>
+      )}
 
       {/* Main Two-Column Ultrasound Form & Chronological History */}
       <div className="us-main-grid">
         {/* Ultrasound Report Entry Form */}
         <GlassPanel elevated>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '0.9rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
             <div>
               <h3 style={{ fontSize: '1.05rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                 <ScanLine size={18} style={{ color: 'var(--accent-primary)' }} />
@@ -1263,7 +2005,7 @@ export default function OpdUltrasoundPage() {
                 disabled={!selectedPatient}
                 onClick={() => setPreviewOpen(true)}
               >
-                Preview Report
+                Preview A4 Report
               </GlassButton>
               {activeReport?._id && (
                 <GlassButton
@@ -1273,13 +2015,215 @@ export default function OpdUltrasoundPage() {
                   leftIcon={<Download size={14} />}
                   onClick={() => handleDownloadPdf(activeReport)}
                 >
-                  Print / PDF
+                  Download PDF
                 </GlassButton>
               )}
             </div>
           </div>
 
+          {/* ── THREE-MODE ULTRASOUND REPORTING SELECTOR ──────────────── */}
+          <div className="us-mode-switcher" role="tablist" aria-label="Ultrasound Reporting Modes">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reportMode === REPORT_MODES.STANDARD}
+              data-testid="mode-btn-option-a"
+              className={`us-mode-btn ${reportMode === REPORT_MODES.STANDARD ? 'is-active' : ''}`}
+              onClick={() => handleRequestModeSwitch(REPORT_MODES.STANDARD)}
+            >
+              <span className="us-mode-btn__top">
+                <span className="us-mode-btn__title">
+                  <ClipboardList size={14} />
+                  <span>Option A: Standard Templates</span>
+                </span>
+                <span className="us-mode-default-pill">Default</span>
+              </span>
+              <span className="us-mode-btn__sub">
+                ETU 22-template ultrasound library · Quick filter &amp; editable findings
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reportMode === REPORT_MODES.WORD}
+              data-testid="mode-btn-option-b"
+              className={`us-mode-btn ${reportMode === REPORT_MODES.WORD ? 'is-active' : ''}`}
+              onClick={() => handleRequestModeSwitch(REPORT_MODES.WORD)}
+            >
+              <span className="us-mode-btn__top">
+                <span className="us-mode-btn__title">
+                  <FileText size={14} />
+                  <span>Option B: Word Editor</span>
+                </span>
+              </span>
+              <span className="us-mode-btn__sub">
+                Copy &amp; paste from MS Word · Rich formatting &amp; A4 canvas
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reportMode === REPORT_MODES.STRUCTURED}
+              data-testid="mode-btn-option-c"
+              className={`us-mode-btn ${reportMode === REPORT_MODES.STRUCTURED ? 'is-active' : ''}`}
+              onClick={() => handleRequestModeSwitch(REPORT_MODES.STRUCTURED)}
+            >
+              <span className="us-mode-btn__top">
+                <span className="us-mode-btn__title">
+                  <Layers size={14} />
+                  <span>Option C: Structured Mode</span>
+                </span>
+              </span>
+              <span className="us-mode-btn__sub">
+                Organ-specific section cards &amp; biometry measurements
+              </span>
+            </button>
+          </div>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {/* ══ OPTION A: STANDARD ULTRASOUND TEMPLATE MODE (DEFAULT) ══ */}
+            {reportMode === REPORT_MODES.STANDARD && (
+              <>
+                <StandardUltrasoundTemplatePanel
+                  templates={standardTemplates}
+                  subCategory={etuSubCategory}
+                  onSubCategoryChange={setEtuSubCategory}
+                  quickFilter={etuQuickFilter}
+                  onQuickFilterChange={setEtuQuickFilter}
+                  selectedTemplateKey={form.standardTemplateKey}
+                  onSelectTemplate={handleSelectStandardTemplate}
+                  form={form}
+                  onFieldChange={(field, val) => setForm((p) => ({ ...p, [field]: val }))}
+                  patient={selectedPatient}
+                  visit={activeVisitObj}
+                  activeReport={activeReport}
+                  activeUsRequest={activeUsRequest}
+                  doctorName={currentUser?.displayName || currentUser?.username || 'OPD Doctor'}
+                  clinicInfo={clinicInfo}
+                  isFinalized={isFinalized}
+                  templateEditedByClinician={isStandardTemplateEdited}
+                />
+                <div className="catalog-grid-2">
+                  <GlassInput
+                    label="Examination Date & Time"
+                    type="datetime-local"
+                    disabled={isFinalized}
+                    value={form.examinationDate}
+                    onChange={(e) => setForm((p) => ({ ...p, examinationDate: e.target.value }))}
+                  />
+                </div>
+              </>
+            )}
+
+            {/* ══ OPTION B: PROFESSIONAL WORD-STYLE REPORT EDITOR ══ */}
+            {reportMode === REPORT_MODES.WORD && (
+              <>
+                <div className="catalog-grid-2">
+                  <GlassInput
+                    label="Examination Report Title *"
+                    disabled={isFinalized}
+                    placeholder="e.g. ABDOMINAL ULTRASOUND EXAMINATION REPORT"
+                    value={form.reportTitle}
+                    onChange={(e) => setForm((p) => ({ ...p, reportTitle: e.target.value }))}
+                  />
+                  <GlassInput
+                    label="Examination Date & Time"
+                    type="datetime-local"
+                    disabled={isFinalized}
+                    value={form.examinationDate}
+                    onChange={(e) => setForm((p) => ({ ...p, examinationDate: e.target.value }))}
+                  />
+                </div>
+
+                <div className="catalog-grid-2">
+                  <GlassSelect
+                    label="Ultrasound Examination Type"
+                    disabled={isFinalized}
+                    value={form.examinationType}
+                    onChange={(e) => handleExamTypeChange(e.target.value)}
+                    options={[
+                      ...examTypes.map((type) => ({ value: type, label: type })),
+                      { value: CUSTOM_EXAM_OPTION, label: 'Other / Custom Examination' },
+                    ]}
+                  />
+                  <GlassInput
+                    label="Clinical Indication"
+                    disabled={isFinalized}
+                    placeholder="Enter clinical indication / presenting symptoms..."
+                    value={form.clinicalIndication}
+                    onChange={(e) => setForm((p) => ({ ...p, clinicalIndication: e.target.value }))}
+                  />
+                </div>
+
+                <GlassInput
+                  label="Technique / Protocol"
+                  disabled={isFinalized}
+                  placeholder="Enter scanning technique, transducer frequency, or protocol..."
+                  value={form.technique}
+                  onChange={(e) => setForm((p) => ({ ...p, technique: e.target.value }))}
+                />
+
+                {form.examinationType === CUSTOM_EXAM_OPTION && (
+                  <GlassInput
+                    label="Custom Ultrasound Examination Type *"
+                    required
+                    disabled={isFinalized}
+                    placeholder="Enter examination name..."
+                    value={form.customExaminationType}
+                    onChange={(e) => setForm((p) => ({ ...p, customExaminationType: e.target.value }))}
+                  />
+                )}
+
+                <Suspense
+                  fallback={
+                    <ClinicLoadingAnimation variant="inline" label="Loading Word-style editor" />
+                  }
+                >
+                  <WordStyleUltrasoundEditor
+                    value={form.richReportHtml}
+                    onChange={(nextHtml) => setForm((p) => ({ ...p, richReportHtml: nextHtml }))}
+                    disabled={isFinalized}
+                    onImportFromOtherMode={handleImportFieldsToWordEditor}
+                    onStartNewReport={resetToNewReport}
+                    onAmendReport={() => {
+                      setAmendReason('');
+                      setAmendOpen(true);
+                    }}
+                  />
+                </Suspense>
+
+                <div className="catalog-grid-2">
+                  <div className="glass-field">
+                    <label className="glass-field__label">Impression / Conclusion (Optional if already inside document)</label>
+                    <textarea
+                      rows={2}
+                      className="glass-input"
+                      disabled={isFinalized}
+                      placeholder="Concise diagnostic impression / conclusion..."
+                      value={form.impression}
+                      onChange={(e) => setForm((p) => ({ ...p, impression: e.target.value }))}
+                    />
+                  </div>
+                  <div className="glass-field">
+                    <label className="glass-field__label">Recommendations (Optional)</label>
+                    <textarea
+                      rows={2}
+                      className="glass-input"
+                      disabled={isFinalized}
+                      placeholder="Clinical follow-up or correlation notes..."
+                      value={form.recommendations}
+                      onChange={(e) => setForm((p) => ({ ...p, recommendations: e.target.value }))}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* ══ OPTION C: EXISTING STRUCTURED TEMPLATE MODE ══ */}
+            {reportMode === REPORT_MODES.STRUCTURED && (
+              <>
             {/* Examination Type & Date */}
             <div className="catalog-grid-2">
               <GlassSelect
@@ -1620,6 +2564,8 @@ export default function OpdUltrasoundPage() {
                 onChange={(e) => setForm((p) => ({ ...p, recommendations: e.target.value }))}
               />
             </div>
+              </>
+            )}
 
             {/* Optional Image Attachment */}
             <div>
@@ -1689,11 +2635,11 @@ export default function OpdUltrasoundPage() {
               <GlassButton
                 type="button"
                 variant="secondary"
-                leftIcon={<Eye size={15} />}
+                leftIcon={<Printer size={15} />}
                 disabled={!selectedPatient}
                 onClick={() => setPreviewOpen(true)}
               >
-                Preview Report
+                Preview &amp; Print A4
               </GlassButton>
               {!isFinalized ? (
                 <>
@@ -1772,6 +2718,16 @@ export default function OpdUltrasoundPage() {
                               Template: {rep.templateNameSnapshot}
                             </div>
                           )}
+                          {rep.reportMode && (
+                            <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
+                              Mode:{' '}
+                              {rep.reportMode === 'WORD_EDITOR'
+                                ? 'Option B · Word Editor'
+                                : rep.reportMode === 'STRUCTURED_TEMPLATE'
+                                  ? 'Option C · Structured'
+                                  : 'Option A · Standard Template'}
+                            </div>
+                          )}
                           <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
                             {rep.patientId?.fullName || selectedPatient?.fullName || ''} · Visit {rep.visitId?.visitNumber || '—'} · Dr.{' '}
                             {rep.doctorId?.displayName || rep.doctorId?.username || 'OPD'}
@@ -1802,7 +2758,7 @@ export default function OpdUltrasoundPage() {
                           onClick={() => {
                             const pid = rep.patientId?._id || selectedPatient?._id;
                             const vid = rep.visitId?._id || selectedVisitId;
-                            if (pid && String(pid) !== String(selectedPatient?._id)) {
+                            if (!embedded && pid && String(pid) !== String(selectedPatient?._id)) {
                               setSearchParams(
                                 { patientId: pid, visitId: vid || '', reportId: rep._id },
                                 { replace: true, state: location.state }
@@ -1810,11 +2766,14 @@ export default function OpdUltrasoundPage() {
                               loadPatientContext(pid, vid, rep._id);
                             } else {
                               populateFormFromReport(rep);
+                              setRestoredLocalDraft(false);
                               if (vid) setSelectedVisitId(vid);
-                              setSearchParams(
-                                { patientId: pid || '', visitId: vid || '', reportId: rep._id },
-                                { replace: true, state: location.state }
-                              );
+                              if (!embedded) {
+                                setSearchParams(
+                                  { patientId: pid || '', visitId: vid || '', reportId: rep._id },
+                                  { replace: true, state: location.state }
+                                );
+                              }
                             }
                           }}
                         >
@@ -1845,6 +2804,7 @@ export default function OpdUltrasoundPage() {
         reportData={previewReportObject}
         patient={selectedPatient}
         visit={activeVisitObj}
+        caseReference={activeReport?.reportNumber || activeUsRequest?.requestNumber || activeVisitObj?.visitNumber || ''}
         doctorName={currentUser?.displayName || currentUser?.username || 'OPD Doctor'}
         clinicInfo={clinicInfo}
         onDownloadPdf={activeReport?._id ? () => handleDownloadPdf(activeReport) : null}
@@ -1852,6 +2812,82 @@ export default function OpdUltrasoundPage() {
         onFinalize={!isFinalized ? () => handleSaveReport('FINALIZED') : null}
         saving={saving}
       />
+
+      {/* Option A ETU Standard Template Overwrite Protection Modal */}
+      <GlassModal
+        isOpen={Boolean(standardTemplateConfirm)}
+        onClose={() => setStandardTemplateConfirm(null)}
+        title="Protect Existing Ultrasound Report Content"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <GlassNotification
+            type="warning"
+            message={
+              activeReport?._id
+                ? `You currently have saved report ${activeReport.reportNumber} (${activeReport.reportStatus}) open. Loading "${standardTemplateConfirm?.name}" can replace the current draft or start a fresh report without modifying the saved record.`
+                : `You already have edited ultrasound findings. Loading standard template "${standardTemplateConfirm?.name}" will overwrite your current fields.`
+            }
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.55rem', flexWrap: 'wrap' }}>
+            <GlassButton type="button" variant="ghost" onClick={() => setStandardTemplateConfirm(null)}>
+              Cancel
+            </GlassButton>
+            {!isFinalized && (
+              <GlassButton
+                type="button"
+                variant="secondary"
+                onClick={() => applyStandardTemplateToEditor(standardTemplateConfirm, { startNewReport: false })}
+              >
+                Load into Current Draft
+              </GlassButton>
+            )}
+            <GlassButton
+              type="button"
+              onClick={() => applyStandardTemplateToEditor(standardTemplateConfirm, { startNewReport: true })}
+            >
+              Start New Report with Template
+            </GlassButton>
+          </div>
+        </div>
+      </GlassModal>
+
+      {/* Cross-Mode Unsaved Changes Warning Modal */}
+      <GlassModal
+        isOpen={Boolean(modeSwitchConfirm)}
+        onClose={() => setModeSwitchConfirm(null)}
+        title="Switch Reporting Mode with Unsaved Changes?"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', color: 'var(--status-warning)', fontSize: '0.9rem' }}>
+            <AlertTriangle size={20} />
+            <span>
+              You have unsaved edits in the current mode. Switching modes keeps your current text in memory on the same report record (no duplicate report is created), or you can save a persistent draft first.
+            </span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.55rem', flexWrap: 'wrap' }}>
+            <GlassButton type="button" variant="ghost" onClick={() => setModeSwitchConfirm(null)}>
+              Cancel
+            </GlassButton>
+            <GlassButton
+              type="button"
+              variant="secondary"
+              onClick={() => handleConfirmModeSwitch(false)}
+            >
+              Switch &amp; Keep in Editor
+            </GlassButton>
+            {!isFinalized && selectedPatient && selectedVisitId && (
+              <GlassButton
+                type="button"
+                loading={saving}
+                leftIcon={<Save size={14} />}
+                onClick={() => handleConfirmModeSwitch(true)}
+              >
+                Save Draft &amp; Switch
+              </GlassButton>
+            )}
+          </div>
+        </div>
+      </GlassModal>
 
       {/* Template Load Overwrite Protection Modal */}
       <GlassModal
@@ -1942,7 +2978,7 @@ export default function OpdUltrasoundPage() {
         onClose={() => setAmendOpen(false)}
         title={`Amend Finalized Ultrasound Report — ${activeReport?.reportNumber || ''}`}
       >
-        <form onSubmit={handleAmendSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+        <form onSubmit={handleAmendSubmit} className="bmc-form">
           <GlassNotification
             type="warning"
             message="Previous finalized structured findings, measurements, and impression will be preserved inside the permanent amendment history log."
@@ -1969,24 +3005,43 @@ export default function OpdUltrasoundPage() {
               ))}
             </div>
           )}
+          {reportMode === REPORT_MODES.WORD ? (
+            <div className="glass-field">
+              <label className="glass-field__label">Updated Word-Style Document *</label>
+              <Suspense
+                fallback={
+                  <ClinicLoadingAnimation variant="inline" label="Loading Word-style editor" />
+                }
+              >
+                <WordStyleUltrasoundEditor
+                  value={form.richReportHtml}
+                  onChange={(nextHtml) => setForm((p) => ({ ...p, richReportHtml: nextHtml }))}
+                  disabled={false}
+                />
+              </Suspense>
+            </div>
+          ) : (
+            <div className="glass-field">
+              <label className="glass-field__label">
+                {form.structuredFindings?.length > 0 ? 'Additional Notes' : 'Updated Findings *'}
+              </label>
+              <textarea
+                rows={3}
+                className="glass-input"
+                required={!(form.structuredFindings?.length > 0)}
+                value={form.findings}
+                onChange={(e) => setForm((p) => ({ ...p, findings: e.target.value }))}
+              />
+            </div>
+          )}
           <div className="glass-field">
             <label className="glass-field__label">
-              {form.structuredFindings?.length > 0 ? 'Additional Notes' : 'Updated Findings *'}
+              {reportMode === REPORT_MODES.WORD ? 'Updated Impression (Optional)' : 'Updated Impression *'}
             </label>
-            <textarea
-              rows={3}
-              className="glass-input"
-              required={!(form.structuredFindings?.length > 0)}
-              value={form.findings}
-              onChange={(e) => setForm((p) => ({ ...p, findings: e.target.value }))}
-            />
-          </div>
-          <div className="glass-field">
-            <label className="glass-field__label">Updated Impression *</label>
             <textarea
               rows={2}
               className="glass-input"
-              required
+              required={reportMode !== REPORT_MODES.WORD}
               value={form.impression}
               onChange={(e) => setForm((p) => ({ ...p, impression: e.target.value }))}
             />
@@ -2022,6 +3077,6 @@ export default function OpdUltrasoundPage() {
           navigate(routePath);
         }}
       />
-    </PageContent>
+    </WrapperComponent>
   );
 }

@@ -34,6 +34,7 @@ import { storeService } from '../../services/store.service';
 import { useSocket } from '../../context/SocketContext';
 import PageHeader from '../../components/layout/PageHeader';
 import PageContent from '../../components/layout/PageContent';
+import EditBatchModal from '../../components/admin/EditBatchModal';
 
 const DOSAGE_FORMS = ['TABLET', 'CAPSULE', 'SYRUP', 'INJECTION', 'CREAM', 'DROPS', 'INHALER', 'OTHER'];
 const UNITS = ['TAB', 'CAP', 'BOTTLE', 'VIAL', 'TUBE', 'BOX', 'PACK', 'UNIT'];
@@ -115,6 +116,8 @@ export default function MedicineCatalogPage() {
   const [categoryFilter, setCategoryFilter] = useState(() => searchParams.get('category') || 'ALL');
   const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || 'ALL');
   const [availabilityFilter, setAvailabilityFilter] = useState(() => searchParams.get('availability') || 'ALL');
+  const deepLinkedMedicineId = searchParams.get('medicineId') || '';
+  const [handledDeepMedId, setHandledDeepMedId] = useState('');
 
   useEffect(() => {
     const nextAvail = searchParams.get('availability');
@@ -155,6 +158,7 @@ export default function MedicineCatalogPage() {
   const [batchesSubTab, setBatchesSubTab] = useState('BATCHES');
   const [medBatches, setMedBatches] = useState([]);
   const [medLedger, setMedLedger] = useState([]);
+  const [editBatchTarget, setEditBatchTarget] = useState(null);
   const [verifyBatchTarget, setVerifyBatchTarget] = useState(null);
   const [verifyForm, setVerifyForm] = useState({
     batchNumber: '',
@@ -237,6 +241,16 @@ export default function MedicineCatalogPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Auto-open specific medicine details when deep-linked via ?medicineId=<id>
+  useEffect(() => {
+    if (!deepLinkedMedicineId || loading || handledDeepMedId === deepLinkedMedicineId) return;
+    const match = medicines.find((m) => String(m._id) === String(deepLinkedMedicineId));
+    if (match) {
+      setDetailsMed(match);
+      setHandledDeepMedId(deepLinkedMedicineId);
+    }
+  }, [deepLinkedMedicineId, loading, medicines, handledDeepMedId]);
 
   useEffect(() => {
     const socket = socketCtx?.socket;
@@ -946,6 +960,7 @@ export default function MedicineCatalogPage() {
               onChange={(e) => setAvailabilityFilter(e.target.value)}
               options={[
                 { value: 'ALL', label: 'Availability: All' },
+                { value: 'STOCK_ALERTS', label: 'All Stock Alerts (Out & Low)' },
                 { value: 'IN_STOCK', label: 'In Stock' },
                 { value: 'LOW_STOCK', label: 'Low Stock' },
                 { value: 'CRITICAL_STOCK', label: 'Critical Stock' },
@@ -1345,7 +1360,7 @@ export default function MedicineCatalogPage() {
           const expectedBatchProfit = expectedSalesValue - totalPurchaseCost;
           const marginPct = sPrice > 0 ? ((unitProfit / sPrice) * 100).toFixed(1) : '0.0';
           return (
-            <form onSubmit={handleSaveMedicine} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <form onSubmit={handleSaveMedicine} className="bmc-form">
               {/* 1. Basic Information */}
               <div className="glass-surface" style={{ padding: '0.75rem', borderRadius: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                 <div style={{ fontSize: '0.78rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)' }}>
@@ -1580,14 +1595,15 @@ export default function MedicineCatalogPage() {
         })()}
       </GlassBottomSheet>
 
-      {/* Add Direct Stock Batch Sheet */}
+      {/* Add Direct Stock Batch Modal (Centered) */}
       <GlassBottomSheet
         isOpen={Boolean(batchModalMed)}
         onClose={() => setBatchModalMed(null)}
         title={`Receive Stock Batch — ${getMedDisplayName(batchModalMed)}`}
         subtitle={batchModalMed ? `${batchModalMed.category} · ${batchModalMed.strength || ''}` : ''}
+        zIndex={125}
       >
-        <form onSubmit={handleAddDirectBatch} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <form onSubmit={handleAddDirectBatch} className="bmc-form">
           <div className="catalog-grid-2">
             <GlassInput
               label="Batch Number *"
@@ -1651,7 +1667,7 @@ export default function MedicineCatalogPage() {
             value={batchForm.notes}
             onChange={(e) => setBatchForm((p) => ({ ...p, notes: e.target.value }))}
           />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+          <div className="bmc-form-actions bmc-form-actions--divider">
             <GlassButton type="button" variant="ghost" onClick={() => setBatchModalMed(null)}>
               {t('common.cancel')}
             </GlassButton>
@@ -1660,7 +1676,7 @@ export default function MedicineCatalogPage() {
         </form>
       </GlassBottomSheet>
 
-      {/* Manage Batches & Stock History Sheet */}
+      {/* Manage Batches & Stock History Modal (Centered on Mobile & Desktop) */}
       <GlassBottomSheet
         isOpen={Boolean(viewBatchesMed)}
         onClose={() => setViewBatchesMed(null)}
@@ -1669,10 +1685,12 @@ export default function MedicineCatalogPage() {
         maxWidth="760px"
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-            <div style={{ display: 'flex', gap: '0.45rem' }}>
+          <div className="batch-history-toolbar">
+            <div className="batch-history-toolbar__tabs" role="tablist" aria-label="Batch history sections">
               <GlassButton
                 size="sm"
+                role="tab"
+                aria-selected={batchesSubTab === 'BATCHES'}
                 variant={batchesSubTab === 'BATCHES' ? 'primary' : 'ghost'}
                 leftIcon={<Layers size={14} />}
                 onClick={() => setBatchesSubTab('BATCHES')}
@@ -1681,6 +1699,8 @@ export default function MedicineCatalogPage() {
               </GlassButton>
               <GlassButton
                 size="sm"
+                role="tab"
+                aria-selected={batchesSubTab === 'HISTORY'}
                 variant={batchesSubTab === 'HISTORY' ? 'primary' : 'ghost'}
                 leftIcon={<History size={14} />}
                 onClick={() => setBatchesSubTab('HISTORY')}
@@ -1690,6 +1710,7 @@ export default function MedicineCatalogPage() {
             </div>
             <GlassButton
               size="sm"
+              className="batch-history-toolbar__add"
               leftIcon={<PackagePlus size={14} />}
               onClick={() => {
                 if (viewBatchesMed) openAddBatchModal(viewBatchesMed);
@@ -1731,8 +1752,17 @@ export default function MedicineCatalogPage() {
                     render: (b) => (
                       <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
                         <span className="glass-sidebar__badge">{b.isExpired && b.remainingQuantity > 0 ? 'EXPIRED' : b.status}</span>
+                        <GlassButton
+                          size="sm"
+                          variant="primary"
+                          leftIcon={<Pencil size={13} />}
+                          data-testid={`med-edit-batch-btn-${b.batchNumber}`}
+                          onClick={() => setEditBatchTarget(b)}
+                        >
+                          Edit Batch
+                        </GlassButton>
                         {(b.isUnverified || b.status === 'UNVERIFIED') && (
-                          <GlassButton size="sm" onClick={() => openVerifyBatchModal(b._id, viewBatchesMed, b.batchNumber)}>
+                          <GlassButton size="sm" variant="secondary" onClick={() => openVerifyBatchModal(b._id, viewBatchesMed, b.batchNumber)}>
                             Verify Batch
                           </GlassButton>
                         )}
@@ -1769,15 +1799,29 @@ export default function MedicineCatalogPage() {
                           </strong>
                         </div>
                       </div>
-                      {(b.isUnverified || b.status === 'UNVERIFIED') && (
+                      <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', paddingTop: '0.35rem', borderTop: '1px solid var(--glass-border)' }}>
                         <GlassButton
                           size="sm"
-                          leftIcon={<ShieldCheck size={14} />}
-                          onClick={() => openVerifyBatchModal(b._id, viewBatchesMed, b.batchNumber)}
+                          variant="primary"
+                          leftIcon={<Pencil size={13} />}
+                          style={{ flex: '1 1 auto' }}
+                          data-testid={`med-edit-batch-btn-${b.batchNumber}`}
+                          onClick={() => setEditBatchTarget(b)}
                         >
-                          Verify Batch
+                          Edit Batch
                         </GlassButton>
-                      )}
+                        {(b.isUnverified || b.status === 'UNVERIFIED') && (
+                          <GlassButton
+                            size="sm"
+                            variant="secondary"
+                            leftIcon={<ShieldCheck size={14} />}
+                            style={{ flex: '1 1 auto' }}
+                            onClick={() => openVerifyBatchModal(b._id, viewBatchesMed, b.batchNumber)}
+                          >
+                            Verify Batch
+                          </GlassButton>
+                        )}
+                      </div>
                     </GlassCard>
                   ))
                 )}
@@ -1819,13 +1863,34 @@ export default function MedicineCatalogPage() {
         </div>
       </GlassBottomSheet>
 
-      {/* Verify Batch & Expiry Sheet */}
+      {/* Edit Existing Batch & Expiry Modal */}
+      <EditBatchModal
+        isOpen={Boolean(editBatchTarget)}
+        batch={editBatchTarget}
+        medicineNameFallback={getMedDisplayName(viewBatchesMed)}
+        suppliers={suppliers}
+        onClose={() => setEditBatchTarget(null)}
+        onSaved={async (updated) => {
+          setFeedback({
+            type: 'success',
+            message: `Batch ${updated.batchNumber} expiry updated to ${formatBatchDate(updated.expiryDate)}.`,
+          });
+          if (viewBatchesMed?._id) {
+            const refreshed = await storeService.listBatches({ medicineId: viewBatchesMed._id }).catch(() => []);
+            setMedBatches(refreshed || []);
+          }
+          await loadData();
+        }}
+      />
+
+      {/* Verify Batch & Expiry Modal (Centered) */}
       <GlassBottomSheet
         isOpen={Boolean(verifyBatchTarget)}
         onClose={() => setVerifyBatchTarget(null)}
         title={`Verify Batch & Expiry — ${verifyBatchTarget?.medicineName || ''}`}
+        zIndex={125}
       >
-        <form onSubmit={handleVerifyBatch} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <form onSubmit={handleVerifyBatch} className="bmc-form">
           <GlassNotification
             type="warning"
             message={`Replacing unverified sample record (${verifyBatchTarget?.currentBatchNumber || 'UNVERIFIED'}). Enter actual manufacturer batch number and future expiry date to unlock dispensing.`}
@@ -1892,7 +1957,7 @@ export default function MedicineCatalogPage() {
         maxWidth="680px"
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-          <form onSubmit={handleSaveCategory} style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          <form onSubmit={handleSaveCategory} className="bmc-form" style={{ gap: '0.55rem' }}>
             <div className="catalog-grid-2">
               <GlassInput label="Code *" required value={catForm.code} onChange={(e) => setCatForm((p) => ({ ...p, code: e.target.value }))} />
               <GlassInput label="Category Name (EN) *" required value={catForm.nameEn} onChange={(e) => setCatForm((p) => ({ ...p, nameEn: e.target.value }))} />

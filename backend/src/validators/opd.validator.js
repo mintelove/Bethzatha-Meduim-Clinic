@@ -6,6 +6,37 @@ export const visitIdParamSchema = z.object({
   visitId: z.string().regex(objectIdRegex, 'Invalid visit ID format.'),
 });
 
+const draftSectionEnum = z.enum([
+  'vitals',
+  'consultation',
+  'ultrasound',
+  'investigations',
+  'prescription',
+  'admission',
+  'allergy',
+]);
+
+export const draftSectionParamSchema = z.object({
+  visitId: z.string().regex(objectIdRegex, 'Invalid visit ID format.'),
+  section: draftSectionEnum,
+});
+
+export const saveWorkspaceDraftSchema = z
+  .object({
+    patientId: z.string().regex(objectIdRegex, 'Invalid patient ID format.').optional().nullable(),
+    consultationId: z.string().regex(objectIdRegex, 'Invalid consultation ID format.').optional().nullable(),
+    activeTab: z.string().trim().max(40).optional(),
+    section: draftSectionEnum.optional(),
+    data: z.record(z.any()).optional().nullable(),
+    clientSeq: z.coerce.number().int().min(0).optional(),
+    sections: z.record(draftSectionEnum, z.record(z.any()).nullable()).optional(),
+    clientSeqs: z.record(draftSectionEnum, z.coerce.number().int().min(0)).optional(),
+  })
+  .refine(
+    (val) => Boolean(val.section && val.data !== undefined) || Boolean(val.sections && Object.keys(val.sections).length > 0) || val.activeTab !== undefined,
+    { message: 'Provide a section payload, sections map, or activeTab to save.' }
+  );
+
 export const patientIdParamSchema = z.object({
   patientId: z.string().regex(objectIdRegex, 'Invalid patient ID format.'),
 });
@@ -18,6 +49,7 @@ export const startConsultationFromHistorySchema = z.object({
   visitType: z.enum(['FOLLOW_UP', 'NEW', 'EMERGENCY']).optional().default('FOLLOW_UP'),
   priority: z.enum(['NORMAL', 'URGENT', 'EMERGENCY']).optional().default('NORMAL'),
   chiefComplaint: z.string().trim().max(300).optional().default(''),
+  forceNew: z.boolean().optional().default(false),
 });
 
 export const vitalSignsSchema = z
@@ -97,6 +129,10 @@ export const createLabRequestSchema = z.object({
   consultationId: z.string().regex(objectIdRegex, 'Valid consultationId is required.').optional().nullable(),
   priority: z.enum(['ROUTINE', 'URGENT', 'STAT']).optional().default('ROUTINE'),
   clinicalNotes: z.string().trim().max(500).optional().default(''),
+  recipientMode: z
+    .enum(['ALL_LAB', 'ALL_RADIOLOGY', 'SPECIFIC_USER', 'DEFAULT_ADMIN'])
+    .optional(),
+  recipientUserId: z.string().regex(objectIdRegex, 'Invalid recipient user ID.').optional().nullable(),
   testTypeIds: z
     .array(z.string().regex(objectIdRegex))
     .min(1, 'Select at least one laboratory or radiology test.'),
@@ -164,6 +200,10 @@ export const returnForPaymentSchema = z.object({
   reason: z.string().trim().min(3, 'Reason for payment return is required.').max(240).optional().default('Required payment for clinic services'),
   invoiceId: z.string().regex(objectIdRegex, 'Invalid invoiceId.').optional(),
   amount: z.coerce.number().min(0).max(1000000).optional(),
+  recipientMode: z
+    .enum(['RETURN_TO_SENDER', 'ALL_RECEPTION', 'SPECIFIC_USER', 'DEFAULT_ADMIN'])
+    .optional(),
+  recipientUserId: z.string().regex(objectIdRegex, 'Invalid recipient user ID.').optional().nullable(),
 });
 
 const safeImageUrlSchema = z
@@ -214,6 +254,10 @@ export const createUltrasoundRequestSchema = z.object({
   examinationType: z.string().trim().min(2, 'Examination type is required.').max(160),
   clinicalIndication: z.string().trim().max(800).optional().default(''),
   priority: z.enum(['ROUTINE', 'URGENT', 'STAT']).optional().default('ROUTINE'),
+  recipientMode: z
+    .enum(['ALL_RADIOLOGY', 'ALL_LAB', 'SPECIFIC_USER', 'DEFAULT_ADMIN'])
+    .optional(),
+  recipientUserId: z.string().regex(objectIdRegex, 'Invalid recipient user ID.').optional().nullable(),
   idempotencyKey: z.string().trim().max(120).optional(),
 });
 
@@ -252,59 +296,90 @@ const ultrasoundBaseSchema = z.object({
   templateId: z.string().regex(objectIdRegex, 'Invalid templateId format.').optional().nullable(),
   templateNameSnapshot: z.string().trim().max(160).optional().default(''),
   templateVersionSnapshot: z.coerce.number().int().min(1).optional().nullable(),
+  reportMode: z
+    .enum(['STANDARD_TEMPLATE', 'WORD_EDITOR', 'STRUCTURED_TEMPLATE'])
+    .optional()
+    .default('STANDARD_TEMPLATE'),
+  standardTemplateKey: z.string().trim().max(100).optional().default(''),
+  standardTemplateCategory: z.string().trim().max(80).optional().default(''),
   reportTitle: z.string().trim().max(180).optional().default(''),
   examinationType: z.string().trim().min(2, 'Examination type is required.').max(160),
   examinationDate: z.string().trim().optional().nullable(),
   clinicalIndication: z.string().trim().max(1000).optional().default(''),
   technique: z.string().trim().max(2000).optional().default(''),
+  comparison: z.string().trim().max(1000).optional().default(''),
   structuredFindings: z.array(structuredFindingInputSchema).max(30).optional().default([]),
   measurements: z.array(measurementValueInputSchema).max(30).optional().default([]),
-  findings: z.string().trim().max(5000).optional().default(''),
-  impression: z.string().trim().max(2000).optional().default(''),
+  findings: z.string().trim().max(20000).optional().default(''),
+  richReportHtml: z.string().max(120000).optional().default(''),
+  clinicianReviewedTemplate: z.boolean().optional().default(false),
+  impression: z.string().trim().max(3000).optional().default(''),
   recommendations: z.string().trim().max(2000).optional().default(''),
   attachments: z.array(ultrasoundAttachmentSchema).max(4).optional().default([]),
   reportStatus: z.enum(['DRAFT', 'FINALIZED']).optional().default('DRAFT'),
 });
 
+const stripHtmlPlain = (html = '') =>
+  String(html || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 export const createUltrasoundReportSchema = ultrasoundBaseSchema.superRefine((val, ctx) => {
   if (val.reportStatus === 'FINALIZED') {
+    const mode = val.reportMode || 'STANDARD_TEMPLATE';
+    if (mode === 'WORD_EDITOR') {
+      const richPlain = stripHtmlPlain(val.richReportHtml);
+      if (richPlain.length < 5 && !val.findings?.trim() && !val.impression?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['richReportHtml'],
+          message: 'Enter or paste ultrasound report content before finalizing.',
+        });
+      }
+      return;
+    }
+
     const sections = val.structuredFindings || [];
     const meas = val.measurements || [];
     const hasStructuredValue = sections.some((s) => s.value?.trim() && !isUntouchedPlaceholder(s.value));
 
-    sections.forEach((sec, idx) => {
-      if (isUntouchedPlaceholder(sec.value)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['structuredFindings', idx, 'value'],
-          message: `Replace placeholder text for "${sec.title}" before finalizing.`,
-        });
-      }
-      if (sec.required && !sec.value?.trim()) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['structuredFindings', idx, 'value'],
-          message: `Required section "${sec.title}" must be documented before finalizing.`,
-        });
-      }
-    });
+    if (mode === 'STRUCTURED_TEMPLATE' || sections.length > 0 || meas.length > 0) {
+      sections.forEach((sec, idx) => {
+        if (isUntouchedPlaceholder(sec.value)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['structuredFindings', idx, 'value'],
+            message: `Replace placeholder text for "${sec.title}" before finalizing.`,
+          });
+        }
+        if (sec.required && !sec.value?.trim()) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['structuredFindings', idx, 'value'],
+            message: `Required section "${sec.title}" must be documented before finalizing.`,
+          });
+        }
+      });
 
-    meas.forEach((m, idx) => {
-      if (isUntouchedPlaceholder(m.value)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['measurements', idx, 'value'],
-          message: `Replace placeholder text for measurement "${m.label}".`,
-        });
-      }
-      if (m.required && !m.value?.trim()) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['measurements', idx, 'value'],
-          message: `Required measurement "${m.label}" must be entered before finalizing.`,
-        });
-      }
-    });
+      meas.forEach((m, idx) => {
+        if (isUntouchedPlaceholder(m.value)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['measurements', idx, 'value'],
+            message: `Replace placeholder text for measurement "${m.label}".`,
+          });
+        }
+        if (m.required && !m.value?.trim()) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['measurements', idx, 'value'],
+            message: `Required measurement "${m.label}" must be entered before finalizing.`,
+          });
+        }
+      });
+    }
 
     if (!val.findings?.trim() && !hasStructuredValue) {
       ctx.addIssue({
@@ -332,14 +407,17 @@ export const updateUltrasoundReportSchema = ultrasoundBaseSchema
 
 export const amendUltrasoundReportSchema = z.object({
   reason: z.string().trim().min(3, 'Amendment reason is required.').max(400),
+  reportMode: z.enum(['STANDARD_TEMPLATE', 'WORD_EDITOR', 'STRUCTURED_TEMPLATE']).optional(),
   reportTitle: z.string().trim().max(180).optional(),
   examinationType: z.string().trim().min(2).max(160).optional(),
   clinicalIndication: z.string().trim().max(1000).optional(),
   technique: z.string().trim().max(2000).optional(),
+  comparison: z.string().trim().max(1000).optional(),
   structuredFindings: z.array(structuredFindingInputSchema).max(30).optional(),
   measurements: z.array(measurementValueInputSchema).max(30).optional(),
-  findings: z.string().trim().max(5000).optional(),
-  impression: z.string().trim().min(2, 'Impression is required.').max(2000).optional(),
+  findings: z.string().trim().max(20000).optional(),
+  richReportHtml: z.string().max(120000).optional(),
+  impression: z.string().trim().max(3000).optional(),
   recommendations: z.string().trim().max(2000).optional(),
 });
 

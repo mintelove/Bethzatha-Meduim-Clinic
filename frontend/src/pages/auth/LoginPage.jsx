@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Sun, Moon, Languages, Database } from 'lucide-react';
+import { Sun, Moon, Languages, Database, AlertCircle, ShieldCheck } from 'lucide-react';
 import BetezataLogo from '../../components/common/BetezataLogo';
 import LivingHeartbeat from '../../components/common/LivingHeartbeat';
 import {
@@ -233,7 +233,7 @@ export default function LoginPage() {
               <div className="lp-logo-row">
                 <BetezataLogo
                   variant="full"
-                  surface="dark"
+                  surface={theme === 'light' ? 'light' : 'dark'}
                   size="hero"
                   animated={true}
                   titleText={isAm ? 'ቤተዛታ' : 'BETHZATHA'}
@@ -243,15 +243,19 @@ export default function LoginPage() {
               </div>
 
               <div className="lp-welcome-block">
+                <span className="lp-portal-badge">
+                  <ShieldCheck size={13} />
+                  <span>{isAm ? 'ደህንነቱ የተጠበቀ የሰራተኞች መግቢያ' : 'Secure Clinical Portal'}</span>
+                </span>
                 <h1 className="lp-title">{t('auth.welcomeTitle')}</h1>
                 <p className="lp-subtitle">
-                  {isAm ? t('auth.welcomeSubtitle') : 'Access your Bethzatha Medium Clinic system'}
+                  {isAm ? t('auth.welcomeSubtitle') : 'Sign in to access Bethzatha Medium Clinic'}
                 </p>
               </div>
 
               {/* Username */}
               <div className="lp-field">
-                <label className="lp-sr-only" htmlFor="login-username-input">
+                <label className="lp-label" htmlFor="login-username-input">
                   {t('auth.username')}
                 </label>
                 <div
@@ -273,13 +277,16 @@ export default function LoginPage() {
                   />
                 </div>
                 {fieldErrors.username && (
-                  <p className="lp-field-error">{fieldErrors.username}</p>
+                  <p className="lp-field-error">
+                    <AlertCircle size={13} aria-hidden="true" />
+                    <span>{fieldErrors.username}</span>
+                  </p>
                 )}
               </div>
 
               {/* Password */}
               <div className="lp-field">
-                <label className="lp-sr-only" htmlFor="login-password-input">
+                <label className="lp-label" htmlFor="login-password-input">
                   {t('auth.password')}
                 </label>
                 <div
@@ -312,7 +319,10 @@ export default function LoginPage() {
                   </button>
                 </div>
                 {fieldErrors.password && (
-                  <p className="lp-field-error">{fieldErrors.password}</p>
+                  <p className="lp-field-error">
+                    <AlertCircle size={13} aria-hidden="true" />
+                    <span>{fieldErrors.password}</span>
+                  </p>
                 )}
               </div>
 
@@ -346,11 +356,12 @@ export default function LoginPage() {
               {/* Server Error Banner */}
               {serverError && (
                 <p className="lp-error" role="alert">
-                  {serverError}
+                  <AlertCircle size={15} aria-hidden="true" />
+                  <span>{serverError}</span>
                 </p>
               )}
 
-              {/* Large Glowing Pill Submit Button coordinated to active slide */}
+              {/* Professional Medical Submit Button */}
               <button className="lp-submit" type="submit" disabled={submitting}>
                 {submitting ? (
                   <span className="lp-loading">
@@ -359,7 +370,6 @@ export default function LoginPage() {
                   </span>
                 ) : (
                   <span className="lp-submit-inner">
-                    <span className="lp-submit-sweep" aria-hidden="true" />
                     <LockIcon />
                     <span>
                       {isAm ? t('auth.signIn') : 'Sign In to Bethzatha Clinic'}
@@ -371,34 +381,31 @@ export default function LoginPage() {
                 )}
               </button>
 
-              {/* Bottom Living Neon Medical Heartbeat & API Status */}
+              {/* Bottom Living Neon Medical Heartbeat & Clinic Status Footer */}
               <div className="lp-panel-footer">
                 <LivingHeartbeat />
-                {healthStatus.checked && (
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      padding: '0.2rem 0.6rem',
-                      borderRadius: '999px',
-                      background: healthStatus.connected
-                        ? 'rgba(57, 255, 136, 0.14)'
-                        : 'rgba(255, 140, 36, 0.18)',
-                      color: healthStatus.connected ? '#39FF88' : '#FFC247',
-                    }}
-                  >
-                    <Database size={12} />
-                    <span>
-                      {t('common.liveConnection')}:{' '}
-                      {healthStatus.connected
-                        ? t('common.connected')
-                        : t('common.disconnected')}
-                    </span>
-                  </div>
-                )}
+                <div className="lp-footer-meta">
+                  {healthStatus.checked && (
+                    <div
+                      className={`lp-health-pill ${
+                        healthStatus.connected
+                          ? 'lp-health-pill--ok'
+                          : 'lp-health-pill--warn'
+                      }`}
+                    >
+                      <Database size={12} />
+                      <span>
+                        {t('common.liveConnection')}:{' '}
+                        {healthStatus.connected
+                          ? t('common.connected')
+                          : t('common.disconnected')}
+                      </span>
+                    </div>
+                  )}
+                  <span className="lp-copyright">
+                    © {new Date().getFullYear()} Bethzatha Medium Clinic
+                  </span>
+                </div>
               </div>
             </form>
           </div>

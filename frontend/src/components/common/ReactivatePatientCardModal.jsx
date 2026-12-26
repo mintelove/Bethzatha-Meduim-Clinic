@@ -10,7 +10,10 @@ import {
   GlassNotification,
 } from '../glass';
 import { receptionService } from '../../services/reception.service';
-import { labService } from '../../services/lab.service';
+import {
+  useOpdDoctors,
+  buildOpdDoctorSelectOptions,
+} from '../../hooks/useOpdDoctors';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
 
 const EMPTY_FORM = {
@@ -31,25 +34,21 @@ export default function ReactivatePatientCardModal({
   const { t } = useTranslation();
   const { showTransferSuccess } = useTransferSuccess();
 
-  const [opdDoctors, setOpdDoctors] = useState([]);
   const [doctorSearch, setDoctorSearch] = useState('');
   const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const {
+    doctors: opdDoctors,
+    loading: opdDoctorsLoading,
+    error: opdDoctorsError,
+  } = useOpdDoctors({ enabled: Boolean(isOpen) });
 
   useEffect(() => {
     if (!isOpen) return;
     setForm(EMPTY_FORM);
     setDoctorSearch('');
     setErrorMsg('');
-    if (typeof labService.getOpdDoctors === 'function') {
-      labService
-        .getOpdDoctors()
-        .then((docs) => {
-          if (Array.isArray(docs)) setOpdDoctors(docs);
-        })
-        .catch(() => {});
-    }
   }, [isOpen, patient?._id]);
 
   const handleSubmit = async (e) => {
@@ -96,14 +95,6 @@ export default function ReactivatePatientCardModal({
     }
   };
 
-  const filteredDoctors = doctorSearch.trim()
-    ? opdDoctors.filter((doc) =>
-        `${doc.displayName || ''} ${doc.username || ''}`
-          .toLowerCase()
-          .includes(doctorSearch.trim().toLowerCase())
-      )
-    : opdDoctors;
-
   const modalNode = (
     <GlassModal
       isOpen={isOpen}
@@ -116,18 +107,12 @@ export default function ReactivatePatientCardModal({
       <form
         onSubmit={handleSubmit}
         data-testid="reactivate-card-modal"
-        style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}
+        className="bmc-form"
       >
         {patient && (
           <div
-            className="glass-surface"
-            style={{
-              padding: '0.75rem 0.9rem',
-              borderRadius: 'var(--radius-md)',
-              fontSize: '0.84rem',
-              display: 'grid',
-              gap: '0.25rem',
-            }}
+            className="glass-surface bmc-form-section bmc-form-section--compact"
+            style={{ fontSize: '0.84rem', gap: '0.25rem' }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
               <strong>{patient.fullName}</strong>
@@ -193,13 +178,13 @@ export default function ReactivatePatientCardModal({
           label="Send To OPD Doctor"
           value={form.assignedDoctorId}
           onChange={(e) => setForm((p) => ({ ...p, assignedDoctorId: e.target.value }))}
-          options={[
-            ...filteredDoctors.map((doc) => ({
-              value: doc._id,
-              label: doc.displayName || doc.username,
-            })),
-            { value: '', label: 'General OPD Queue (All Active Doctors)' },
-          ]}
+          options={buildOpdDoctorSelectOptions(opdDoctors, {
+            search: doctorSearch,
+            loading: opdDoctorsLoading,
+            error: opdDoctorsError,
+            includeGeneralQueue: true,
+            generalQueueLabel: 'General OPD Queue (All Active Doctors)',
+          })}
         />
         <GlassInput
           label={t('patients.chiefComplaint', { defaultValue: 'Chief Complaint' })}

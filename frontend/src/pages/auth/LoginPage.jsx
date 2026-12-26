@@ -370,6 +370,7 @@ export default function LoginPage() {
                   </span>
                 ) : (
                   <span className="lp-submit-inner">
+                    <span className="lp-submit-sweep" aria-hidden="true" />
                     <LockIcon />
                     <span>
                       {isAm ? t('auth.signIn') : 'Sign In to Bethzatha Clinic'}

@@ -108,7 +108,7 @@ export const BetezataLogo = ({
               </g>
             )}
 
-            {/* Crisp luminous lemon-green beam core traveling ON the actual lines */}
+            {/* Crisp bold neon green beam core traveling ON the actual lines */}
             <path className="bmc-trace bmc-trace--arm bmc-trace--core" pathLength="100" d={LEFT_ARM_PATH} />
             <path className="bmc-trace bmc-trace--arm bmc-trace--core" pathLength="100" d={RIGHT_ARM_PATH} />
             <path className="bmc-trace bmc-trace--cross-v bmc-trace--core" pathLength="100" d={CROSS_V_PATH} />
@@ -124,9 +124,9 @@ export const BetezataLogo = ({
 
             {/* Chestpiece dot illuminates right as the tracing beam arrives at the tail end */}
             {!lowPerf && (
-              <circle className="bmc-trace-dot-halo" cx="684" cy="441" r="24" fill="#39FF88" filter={`url(#${bloomId})`} />
+              <circle className="bmc-trace-dot-halo" cx="684" cy="441" r="24" fill="#00FF00" filter={`url(#${bloomId})`} />
             )}
-            <circle className="bmc-trace-dot-core" cx="684" cy="441" r="14" fill="#C6FF00" />
+            <circle className="bmc-trace-dot-core" cx="684" cy="441" r="14" fill="#00FF00" />
           </svg>
         )}
       </div>

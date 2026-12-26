@@ -454,9 +454,9 @@
   width: min(100%, 442px);
   overflow: hidden;
   border-radius: 22px;
-  background: linear-gradient(160deg, rgba(8, 25, 43, 0.86) 0%, rgba(6, 36, 48, 0.9) 100%);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: linear-gradient(160deg, rgba(8, 25, 43, 0.56) 0%, rgba(6, 36, 48, 0.64) 100%);
+  backdrop-filter: blur(8px) saturate(1.18);
+  -webkit-backdrop-filter: blur(8px) saturate(1.18);
   border: 1px solid rgba(45, 212, 191, 0.34);
   box-shadow:
     0 20px 46px rgba(2, 12, 27, 0.56),
@@ -477,7 +477,7 @@
 }
 
 [data-theme='light'] .lp-pod {
-  background: linear-gradient(165deg, rgba(255, 255, 255, 0.93) 0%, rgba(240, 253, 250, 0.92) 100%);
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.64) 0%, rgba(240, 253, 250, 0.6) 100%);
   border-color: rgba(13, 148, 136, 0.28);
   box-shadow:
     0 20px 48px rgba(15, 23, 42, 0.16),

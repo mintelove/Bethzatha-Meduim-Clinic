@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Sun, Moon, Languages, Database, AlertCircle, ShieldCheck } from 'lucide-react';
 import BetezataLogo from '../../components/common/BetezataLogo';
 import LivingHeartbeat from '../../components/common/LivingHeartbeat';
+import { AboutStudioFooterLink } from '../../components/common/AboutStudioFooterLink';
 import {
   ClinicSlideshow,
   ClinicSlideshowBackground,
@@ -404,15 +405,10 @@ export default function LoginPage() {
                     </div>
                   )}
                   <span className="lp-copyright">
-                    © {new Date().getFullYear()} Bethzatha Medium Clinic ·{' '}
-                    <Link
-                      to="/about"
-                      style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: '2px' }}
-                    >
-                      {t('nav.aboutUs', { defaultValue: 'About Us' })}
-                    </Link>
+                    © {new Date().getFullYear()} Bethzatha Medium Clinic
                   </span>
                 </div>
+                <AboutStudioFooterLink />
               </div>
             </form>
           </div>

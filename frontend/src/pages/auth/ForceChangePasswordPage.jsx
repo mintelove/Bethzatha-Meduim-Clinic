@@ -22,6 +22,7 @@ import {
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { persistLanguage } from '../../i18n';
+import { AboutStudioFooterLink } from '../../components/common/AboutStudioFooterLink';
 
 const evaluateStrength = (pwd, currentPwd) => {
   const checks = {
@@ -320,6 +321,7 @@ export default function ForceChangePasswordPage() {
             </GlassButton>
           </div>
         </form>
+        <AboutStudioFooterLink variant="auth-card" />
       </GlassPanel>
     </main>
   );

@@ -197,7 +197,8 @@
     "labReports": "Lab Reports",
     "previousLabResults": "Previous Lab Results",
     "accountSettings": "Account Settings",
-    "backToAdmin": "Back to Admin"
+    "backToAdmin": "Back to Admin",
+    "aboutUs": "About Us"
   },
   "reception": {
     "todayRegistered": "Today's Registered Patients",

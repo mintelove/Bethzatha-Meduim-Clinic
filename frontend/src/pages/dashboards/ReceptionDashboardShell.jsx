@@ -13,6 +13,7 @@ import {
   CalendarClock,
   ShieldCheck,
   BedDouble,
+  Info,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
@@ -61,6 +62,7 @@ export default function ReceptionDashboardShell() {
     { group: 'Cashier & Pharmacy', to: '/reception/pharmacy-pos', label: 'Pharmacy POS / Walk-In', icon: ShoppingBag },
     { group: 'Cashier & Pharmacy', to: '/reception/stock', label: t('nav.stockView'), icon: PackageSearch },
     { group: 'Directory', to: '/reception/search', label: t('common.search'), icon: Search },
+    { group: 'Clinic Information', to: '/about', label: t('nav.aboutUs', { defaultValue: 'About Us' }), icon: Info },
   ];
 
   return (

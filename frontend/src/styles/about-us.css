@@ -1,0 +1,660 @@
+/* ============================================================================
+   Bethzatha Medium Clinic — About Us Page
+   Theme-aware glassmorphism styling compatible with Dark & Light modes.
+   ============================================================================ */
+
+.bmc-about-public-shell {
+  min-height: 100vh;
+  background: var(--bg-gradient, var(--bg-canvas));
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+}
+
+.bmc-about-public-nav {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem clamp(0.9rem, 3vw, 2.2rem);
+  background: var(--nav-navy-bg, rgba(7, 19, 44, 0.9));
+  border-bottom: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+[data-theme='light'] .bmc-about-public-nav {
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom-color: rgba(15, 23, 42, 0.1);
+}
+
+.bmc-about-public-nav__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.bmc-about-page {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: clamp(0.9rem, 2.4vw, 1.8rem);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(1rem, 2.2vw, 1.55rem);
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+.bmc-about-public-shell .bmc-about-page {
+  padding-top: clamp(1.25rem, 3vw, 2.2rem);
+  padding-bottom: clamp(1.5rem, 3vw, 2.5rem);
+}
+
+@keyframes bmc-about-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── Hero Section ─────────────────────────────────────────────── */
+.bmc-about-hero {
+  position: relative;
+  border-radius: var(--radius-xl, 20px);
+  overflow: hidden;
+  border: 1px solid var(--glass-border-strong, rgba(0, 217, 255, 0.36));
+  background: linear-gradient(135deg, rgba(6, 20, 46, 0.92) 0%, rgba(7, 36, 62, 0.88) 55%, rgba(8, 47, 56, 0.88) 100%);
+  box-shadow:
+    0 18px 42px rgba(2, 6, 23, 0.45),
+    0 0 36px -12px rgba(0, 217, 255, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  padding: clamp(1.35rem, 3.2vw, 2.5rem) clamp(1.1rem, 3vw, 2.4rem);
+  animation: bmc-about-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-theme='light'] .bmc-about-hero {
+  background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 48%, #ecfdf5 100%);
+  border-color: rgba(2, 132, 199, 0.3);
+  box-shadow:
+    0 14px 34px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.bmc-about-hero__bg-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.16;
+  pointer-events: none;
+  filter: saturate(1.1);
+}
+
+[data-theme='light'] .bmc-about-hero__bg-photo {
+  opacity: 0.1;
+}
+
+.bmc-about-hero__orb {
+  position: absolute;
+  border-radius: 999px;
+  pointer-events: none;
+  filter: blur(42px);
+}
+
+.bmc-about-hero__orb--cyan {
+  width: 280px;
+  height: 280px;
+  top: -90px;
+  right: -50px;
+  background: rgba(0, 217, 255, 0.24);
+}
+
+.bmc-about-hero__orb--green {
+  width: 240px;
+  height: 240px;
+  bottom: -90px;
+  left: -40px;
+  background: rgba(34, 197, 94, 0.2);
+}
+
+.bmc-about-hero__inner {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.9fr);
+  gap: clamp(1rem, 2.5vw, 2rem);
+  align-items: center;
+}
+
+.bmc-about-hero__copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.78rem;
+  min-width: 0;
+}
+
+.bmc-about-hero__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.28rem 0.72rem;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: rgba(0, 217, 255, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+}
+
+[data-theme='light'] .bmc-about-hero__badge {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+  border-color: rgba(2, 132, 199, 0.34);
+}
+
+.bmc-about-hero__logo-wrap {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.bmc-about-hero__title {
+  margin: 0;
+  font-size: clamp(1.55rem, 3.1vw, 2.35rem);
+  font-weight: 850;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.bmc-about-hero__lead {
+  margin: 0;
+  font-size: clamp(0.9rem, 1.3vw, 1rem);
+  line-height: 1.65;
+  color: var(--text-secondary);
+  max-width: 60ch;
+}
+
+.bmc-about-hero__motto-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.52rem 1rem;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 0.9rem;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(0, 217, 255, 0.2));
+  border: 1px solid rgba(0, 255, 136, 0.45);
+  color: #ecfdf5;
+  box-shadow: 0 0 22px -6px rgba(16, 185, 129, 0.55);
+}
+
+[data-theme='light'] .bmc-about-hero__motto-pill {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.15), rgba(2, 132, 199, 0.12));
+  border-color: rgba(5, 150, 105, 0.45);
+  color: #065f46;
+  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.14);
+}
+
+.bmc-about-hero__visual {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85rem;
+  padding: 1.15rem;
+  border-radius: 18px;
+  background: rgba(8, 22, 46, 0.62);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  min-width: 0;
+}
+
+[data-theme='light'] .bmc-about-hero__visual {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(2, 132, 199, 0.25);
+}
+
+.bmc-about-hero__photo-frame {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 13px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.35);
+}
+
+.bmc-about-hero__photo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* ── Mission & Vision Cards ───────────────────────────────────── */
+.bmc-about-mv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  animation: bmc-about-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
+}
+
+.bmc-about-card {
+  position: relative;
+  border-radius: var(--radius-lg, 16px);
+  padding: clamp(1.1rem, 2.2vw, 1.5rem);
+  background: var(--glass-bg, rgba(11, 24, 52, 0.68));
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-soft);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  overflow: hidden;
+  min-width: 0;
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+[data-theme='light'] .bmc-about-card {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+.bmc-about-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3.5px;
+  background: var(--about-accent, #00d9ff);
+}
+
+.bmc-about-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--about-accent, #00d9ff);
+  box-shadow:
+    0 14px 32px rgba(2, 6, 23, 0.28),
+    0 0 24px -10px var(--about-accent, #00d9ff);
+}
+
+[data-theme='light'] .bmc-about-card:hover {
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.12);
+}
+
+.bmc-about-card--cyan { --about-accent: #00d9ff; }
+.bmc-about-card--emerald { --about-accent: #10b981; }
+.bmc-about-card--blue { --about-accent: #3b82f6; }
+.bmc-about-card--violet { --about-accent: #8b5cf6; }
+.bmc-about-card--orange { --about-accent: #f97316; }
+.bmc-about-card--teal { --about-accent: #14b8a6; }
+.bmc-about-card--rose { --about-accent: #f43f5e; }
+
+.bmc-about-card__icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--about-accent, #00d9ff) 16%, transparent);
+  color: var(--about-accent, #00d9ff);
+  border: 1px solid color-mix(in srgb, var(--about-accent, #00d9ff) 38%, transparent);
+  flex-shrink: 0;
+}
+
+.bmc-about-card__eyebrow {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--about-accent, #00d9ff);
+}
+
+.bmc-about-card__title {
+  margin: 0;
+  font-size: clamp(1.08rem, 1.8vw, 1.28rem);
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.bmc-about-card__text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+/* ── Section Header ───────────────────────────────────────────── */
+.bmc-about-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  animation: bmc-about-rise 0.54s cubic-bezier(0.22, 1, 0.36, 1) 0.14s both;
+}
+
+.bmc-about-section__head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.bmc-about-section__title {
+  margin: 0;
+  font-size: clamp(1.2rem, 2.2vw, 1.5rem);
+  font-weight: 850;
+  color: var(--text-primary);
+}
+
+.bmc-about-section__sub {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+/* ── Core Values Grid ─────────────────────────────────────────── */
+.bmc-about-values-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.bmc-about-value-card {
+  gap: 0.5rem;
+}
+
+.bmc-about-value-card__top {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.bmc-about-value-card__icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--about-accent, #00d9ff) 16%, transparent);
+  color: var(--about-accent, #00d9ff);
+  border: 1px solid color-mix(in srgb, var(--about-accent, #00d9ff) 36%, transparent);
+  flex-shrink: 0;
+}
+
+.bmc-about-value-card__title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.bmc-about-value-card__desc {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.52;
+  color: var(--text-secondary);
+}
+
+/* ── Motto Spotlight Banner ───────────────────────────────────── */
+.bmc-about-motto {
+  position: relative;
+  border-radius: var(--radius-xl, 20px);
+  padding: clamp(1.4rem, 3vw, 2rem) clamp(1.1rem, 3vw, 2.2rem);
+  text-align: center;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  background: linear-gradient(135deg, rgba(6, 40, 48, 0.84) 0%, rgba(10, 32, 62, 0.88) 100%);
+  box-shadow:
+    0 12px 30px rgba(2, 6, 23, 0.36),
+    0 0 30px -12px rgba(0, 255, 136, 0.4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  overflow: hidden;
+  animation: bmc-about-rise 0.58s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+}
+
+[data-theme='light'] .bmc-about-motto {
+  background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%);
+  border-color: rgba(5, 150, 105, 0.34);
+  box-shadow: 0 10px 26px rgba(5, 150, 105, 0.1);
+}
+
+.bmc-about-motto__label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #4ade80;
+}
+
+[data-theme='light'] .bmc-about-motto__label {
+  color: #047857;
+}
+
+.bmc-about-motto__quote {
+  margin: 0;
+  font-size: clamp(1.35rem, 3vw, 2.1rem);
+  font-weight: 850;
+  letter-spacing: -0.02em;
+  background: linear-gradient(90deg, #6ee7b7 0%, #7dd3fc 52%, #a3e635 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-theme='light'] .bmc-about-motto__quote {
+  background: linear-gradient(90deg, #047857 0%, #0369a1 55%, #0f766e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ── Developer Credit: MaM App Studio ─────────────────────────── */
+.bmc-about-studio {
+  border-radius: var(--radius-xl, 20px);
+  padding: clamp(1.25rem, 2.6vw, 1.85rem);
+  background: var(--glass-bg, rgba(11, 24, 52, 0.7));
+  border: 1px solid rgba(57, 255, 136, 0.32);
+  box-shadow:
+    0 14px 32px rgba(2, 6, 23, 0.36),
+    0 0 28px -14px rgba(57, 255, 136, 0.35);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: clamp(1rem, 2.4vw, 1.6rem);
+  align-items: center;
+  animation: bmc-about-rise 0.62s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
+}
+
+[data-theme='light'] .bmc-about-studio {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(22, 163, 74, 0.28);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+}
+
+.bmc-about-studio__logo-box {
+  width: 112px;
+  height: 112px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #000000;
+  border: 1.5px solid rgba(57, 255, 136, 0.52);
+  box-shadow: 0 0 24px -6px rgba(57, 255, 136, 0.55);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bmc-about-studio__logo-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bmc-about-studio__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.bmc-about-studio__badge {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 0.36rem;
+  padding: 0.2rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.4);
+}
+
+[data-theme='light'] .bmc-about-studio__badge {
+  background: rgba(22, 163, 74, 0.1);
+  color: #15803d;
+  border-color: rgba(22, 163, 74, 0.32);
+}
+
+.bmc-about-studio__title {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 850;
+  color: var(--text-primary);
+}
+
+.bmc-about-studio__desc {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.bmc-about-studio__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.9rem;
+  margin-top: 0.25rem;
+}
+
+.bmc-about-studio__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--accent-secondary, #38bdf8);
+  text-decoration: none;
+  word-break: break-word;
+}
+
+.bmc-about-studio__link:hover {
+  text-decoration: underline;
+}
+
+[data-theme='light'] .bmc-about-studio__link {
+  color: #0369a1;
+}
+
+/* ── Footer ───────────────────────────────────────────────────── */
+.bmc-about-footer {
+  text-align: center;
+  padding: 0.9rem 0.5rem 0.4rem;
+  border-top: 1px solid var(--glass-border);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+/* ── Responsive Breakpoints ───────────────────────────────────── */
+@media (max-width: 960px) {
+  .bmc-about-hero__inner {
+    grid-template-columns: 1fr;
+  }
+  .bmc-about-values-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .bmc-about-mv-grid,
+  .bmc-about-values-grid {
+    grid-template-columns: 1fr;
+  }
+  .bmc-about-studio {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+  .bmc-about-studio__body {
+    align-items: center;
+  }
+  .bmc-about-studio__badge {
+    align-self: center;
+  }
+  .bmc-about-studio__links {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 420px) {
+  .bmc-about-page {
+    padding: 0.7rem;
+    gap: 0.85rem;
+  }
+  .bmc-about-hero {
+    padding: 1.05rem 0.9rem;
+  }
+  .bmc-about-hero__motto-pill {
+    font-size: 0.8rem;
+    padding: 0.42rem 0.78rem;
+  }
+  .bmc-about-studio__logo-box {
+    width: 92px;
+    height: 92px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bmc-about-hero,
+  .bmc-about-mv-grid,
+  .bmc-about-section,
+  .bmc-about-motto,
+  .bmc-about-studio {
+    animation: none !important;
+  }
+  .bmc-about-card:hover {
+    transform: none;
+  }
+}
+
+[data-perf='low'] .bmc-about-card,
+[data-perf='low'] .bmc-about-hero__visual {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}

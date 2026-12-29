@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   Search,
   ShieldCheck,
+  Info,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
@@ -50,6 +51,7 @@ export default function LabDashboardShell() {
     { group: 'Diagnostic History', to: '/lab/reports', label: t('nav.previousLabResults'), icon: FileCheck2 },
     { group: 'Configuration', to: '/lab/test-catalog', label: 'Test Types & Ranges', icon: SlidersHorizontal },
     { group: 'Directory', to: '/lab/search', label: t('common.search'), icon: Search },
+    { group: 'Clinic Information', to: '/about', label: t('nav.aboutUs', { defaultValue: 'About Us' }), icon: Info },
   ];
 
   return (

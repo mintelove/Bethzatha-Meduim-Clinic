@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   PackageSearch,
   BedDouble,
+  Info,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { useAuth, ROLE_HOME_PATHS } from '../../context/AuthContext';
@@ -86,6 +87,7 @@ export default function OpdDashboardShell() {
     { group: 'Diagnostics & Rx', to: '/opd/stock', label: t('nav.stockView', { defaultValue: 'Pharmacy Stock' }), icon: PackageSearch },
     { group: 'Schedule & Directory', to: '/opd/appointments', label: t('nav.appointments'), icon: CalendarClock },
     { group: 'Schedule & Directory', to: '/opd/search', label: t('common.search'), icon: Search },
+    { group: 'Clinic Information', to: '/about', label: t('nav.aboutUs', { defaultValue: 'About Us' }), icon: Info },
   ];
 
   return (

@@ -35,6 +35,7 @@ import {
   ShoppingBag,
   CalendarX2,
   BedDouble,
+  Info,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import { GlassNotification } from '../../components/glass';
@@ -266,6 +267,13 @@ export default function AdminDashboardShell() {
       to: '/admin/search',
       label: t('common.search'),
       icon: Search,
+      activeNow: true,
+    },
+    {
+      group: 'Clinic Information',
+      to: '/about',
+      label: t('nav.aboutUs', { defaultValue: 'About Us' }),
+      icon: Info,
       activeNow: true,
     },
   ];

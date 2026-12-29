@@ -12,6 +12,7 @@ const OpdDashboardShell = lazy(() => import('../pages/dashboards/OpdDashboardShe
 const LabDashboardShell = lazy(() => import('../pages/dashboards/LabDashboardShell'));
 const DeveloperDashboardShell = lazy(() => import('../pages/dashboards/DeveloperDashboardShell'));
 const AccountSettingsPage = lazy(() => import('../pages/common/AccountSettingsPage'));
+const AboutUsPage = lazy(() => import('../pages/common/AboutUsPage'));
 
 function HomeRedirect() {
   const { isAuthenticated, mustChangePassword, user, initializing } = useAuth();
@@ -26,6 +27,7 @@ export default function AppRoutes() {
     <Suspense fallback={<RouteSessionLoader label="Loading workspace module" />}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/about" element={<AboutUsPage />} />
 
         <Route element={<ProtectedRoute allowPasswordChangePage />}>
           <Route path="/change-password" element={<ForceChangePasswordPage />} />

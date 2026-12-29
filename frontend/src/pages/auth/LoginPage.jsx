@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Sun, Moon, Languages, Database, AlertCircle, ShieldCheck } from 'lucide-react';
 import BetezataLogo from '../../components/common/BetezataLogo';
@@ -404,7 +404,13 @@ export default function LoginPage() {
                     </div>
                   )}
                   <span className="lp-copyright">
-                    © {new Date().getFullYear()} Bethzatha Medium Clinic
+                    © {new Date().getFullYear()} Bethzatha Medium Clinic ·{' '}
+                    <Link
+                      to="/about"
+                      style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: '2px' }}
+                    >
+                      {t('nav.aboutUs', { defaultValue: 'About Us' })}
+                    </Link>
                   </span>
                 </div>
               </div>

@@ -11,6 +11,7 @@ import {
   HardDrive,
   UserCog,
   ArrowLeft,
+  Info,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import {
@@ -206,6 +207,7 @@ export default function DeveloperDashboardShell() {
     { group: 'Maintenance', to: '/developer', label: 'System Diagnostics', icon: TerminalSquare, end: true },
     { group: 'Maintenance', to: '/developer/audit', label: 'Maintenance Audit', icon: ShieldAlert },
     { group: 'Account', to: '/account', label: t('nav.accountSettings', { defaultValue: 'Account Settings' }), icon: UserCog },
+    { group: 'Clinic Information', to: '/about', label: t('nav.aboutUs', { defaultValue: 'About Us' }), icon: Info },
   ];
 
   return (

@@ -26,7 +26,7 @@ vi.mock('../context/SocketContext', () => ({
   useSocket: () => ({ socket: null, unreadCount: 0, notifications: [] }),
 }));
 
-describe('AboutUsPage', () => {
+describe('AboutUsPage (MaM App Studio Company Profile)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAuthState.user = null;
@@ -34,7 +34,7 @@ describe('AboutUsPage', () => {
     window.localStorage.clear();
   });
 
-  it('renders complete clinic profile, mission, vision, all 6 core values, motto, logos & public navigation when signed out', () => {
+  it('renders complete MaM App Studio profile, founder, mission, vision, all 6 core values, contact info, and MaM logo without Bethzatha clinic logo when signed out', () => {
     render(
       <MemoryRouter initialEntries={['/about']}>
         <ThemeProvider>
@@ -46,49 +46,51 @@ describe('AboutUsPage', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/About Bethzatha Medium Clinic/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/delivering compassionate, reliable, and high-quality healthcare services to individuals and families/i)
-    ).toBeInTheDocument();
+    expect(screen.getByTestId('about-us-page')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /MaM App Studio/i, level: 1 })).toBeInTheDocument();
+    expect(screen.getByText(/About MaM App Studio/i)).toBeInTheDocument();
+    expect(screen.getByText(/forward-thinking software development and digital innovation company/i)).toBeInTheDocument();
 
+    // Founder & CEO
+    expect(screen.getByRole('heading', { name: 'Mintesnot Milkias' })).toBeInTheDocument();
+    expect(screen.getByText(/Founder & CEO — MaM App Studio/i)).toBeInTheDocument();
+
+    // Motto
+    expect(screen.getAllByText(/Your Vision\. Our Innovation\. Limitless Possibilities\./i).length).toBeGreaterThanOrEqual(2);
+
+    // Mission & Vision
     expect(screen.getByRole('heading', { name: 'Our Mission' })).toBeInTheDocument();
-    expect(
-      screen.getByText(/accessible, compassionate, and high-quality medical services through professional healthcare practices/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/empower businesses and individuals through accessible, innovative, and high-quality digital solutions/i)).toBeInTheDocument();
 
     expect(screen.getByRole('heading', { name: 'Our Vision' })).toBeInTheDocument();
-    expect(
-      screen.getByText(/trusted and leading healthcare provider recognized for excellence in medical services/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/become a trusted leader in digital innovation/i)).toBeInTheDocument();
 
+    // All 6 core values
     for (const valueTitle of [
-      'Patient-centered care',
-      'Professionalism and integrity',
-      'Compassion and respect',
-      'Quality and safety',
-      'Confidentiality',
-      'Continuous improvement',
+      'Innovation',
+      'Excellence',
+      'Integrity',
+      'Creativity',
+      'Customer Satisfaction',
+      'Continuous Improvement',
     ]) {
       expect(screen.getByRole('heading', { name: valueTitle })).toBeInTheDocument();
     }
 
-    expect(screen.getAllByText(/Your Health, Our Priority\./i).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole('img', { name: /MaM App Studio/i })).toHaveAttribute(
-      'src',
-      '/assets/logo/mam-app-studio-logo.jpg'
-    );
-    expect(screen.getAllByRole('img', { name: /^Bethzatha Medium Clinic$/i }).length).toBe(2);
+    // Contact links
+    expect(screen.getByRole('link', { name: '0916733489' })).toHaveAttribute('href', 'tel:0916733489');
+    expect(screen.getByRole('link', { name: 'mamappstudio00@gmail.com' })).toHaveAttribute('href', 'mailto:mamappstudio00@gmail.com');
 
-    // Theme toggle works on public route
-    fireEvent.click(screen.getByRole('button', { name: /Light/i }));
-    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    // Official MaM App Studio logo (and NO Bethzatha clinic logo)
+    expect(screen.getByTestId('mam-official-logo')).toHaveAttribute('src', '/assets/logo/mam-app-studio-logo.jpg');
+    expect(screen.queryByRole('img', { name: /Bethzatha/i })).not.toBeInTheDocument();
 
     // Back to Sign In button navigates to /login
     fireEvent.click(screen.getByRole('button', { name: /Back to Sign In/i }));
     expect(screen.getByText('Login Route')).toBeInTheDocument();
   });
 
-  it('renders inside DashboardLayout with Back to Dashboard navigation when authenticated', () => {
+  it('renders inside DashboardLayout with Back to Dashboard navigation and no Bethzatha logo inside the company profile when authenticated', () => {
     mockAuthState.user = {
       _id: 'admin-1',
       username: 'Admin',
@@ -107,7 +109,10 @@ describe('AboutUsPage', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByTestId('about-us-page')).toBeInTheDocument();
+    const profileRoot = screen.getByTestId('about-us-page');
+    expect(profileRoot).toBeInTheDocument();
+    expect(profileRoot.querySelector('img[alt*="Bethzatha" i]')).toBeNull();
+    expect(screen.getByTestId('mam-official-logo')).toHaveAttribute('src', '/assets/logo/mam-app-studio-logo.jpg');
     expect(screen.getByRole('link', { name: /Back to Dashboard/i })).toHaveAttribute('href', '/admin');
     expect(screen.getByRole('link', { name: /About Us/i })).toHaveAttribute('href', '/about');
     expect(screen.queryByRole('button', { name: /Back to Sign In/i })).not.toBeInTheDocument();

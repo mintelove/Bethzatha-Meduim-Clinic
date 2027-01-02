@@ -116,6 +116,32 @@ export const opdService = {
     return res.data.data.draft;
   },
 
+  // Option A: Manual Digital Prescription workflow
+  async saveManualDigitalDraft(payload) {
+    const res = await api.post('/opd/prescriptions/manual-digital/draft', payload);
+    return res.data.data;
+  },
+
+  async approveAndSendManualRx(payload) {
+    const res = await api.post('/opd/prescriptions/manual-digital/approve-send', payload);
+    return res.data.data;
+  },
+
+  async issueManualPatientCopyRx(payload) {
+    const res = await api.post('/opd/prescriptions/manual-digital/patient-copy', payload);
+    return res.data.data;
+  },
+
+  async respondAlternativeRx(prescriptionId, payload) {
+    const res = await api.post(`/opd/prescriptions/${prescriptionId}/respond-alternative`, payload);
+    return res.data.data;
+  },
+
+  async getPrescriptionHistory(prescriptionId) {
+    const res = await api.get(`/opd/prescriptions/${prescriptionId}/history`);
+    return res.data.data;
+  },
+
   async getWorkspaceDraft(visitId) {
     const res = await api.get(`/opd/visits/${encodeURIComponent(visitId)}/draft`);
     return res.data.data.draft;
@@ -164,6 +190,9 @@ export const opdService = {
     const res = await api.get('/opd/ultrasound/types');
     return {
       types: res.data.data?.types || [],
+      services: res.data.data?.services || [],
+      defaultUltrasoundFee: res.data.data?.defaultUltrasoundFee ?? 500,
+      currency: res.data.data?.currency || 'ETB',
       standardTemplates: res.data.data?.standardTemplates || [],
       clinicInfo: res.data.data?.clinicInfo || null,
     };

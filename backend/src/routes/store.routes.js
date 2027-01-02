@@ -24,6 +24,8 @@ import {
   batchAdjustmentSchema,
   createManualPrescriptionSchema,
   dispensePrescriptionSchema,
+  stockCheckSchema,
+  reportOutOfStockSchema,
   ledgerQuerySchema,
   reportQuerySchema,
   profitQuerySchema,
@@ -61,6 +63,11 @@ import {
   getPrescriptionDetail,
   postEnsureInvoice,
   postDispense,
+  postReceiveManualRx,
+  postManualRxStockCheck,
+  postManualRxOutOfStock,
+  postDischargePrescription,
+  postPrepareSelectedPayment,
   getReports,
   getProfitSummary,
   getMedicineProfit,
@@ -253,6 +260,38 @@ router.post(
   validate(idParamSchema, 'params'),
   validate(dispensePrescriptionSchema),
   postDispense
+);
+router.post(
+  '/prescriptions/:id/receive',
+  authorizeRoles(ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  postReceiveManualRx
+);
+router.post(
+  '/prescriptions/:id/stock-check',
+  authorizeRoles(ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  validate(stockCheckSchema),
+  postManualRxStockCheck
+);
+router.post(
+  '/prescriptions/:id/report-out-of-stock',
+  authorizeRoles(ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  validate(reportOutOfStockSchema),
+  postManualRxOutOfStock
+);
+router.post(
+  '/prescriptions/:id/discharge',
+  authorizeRoles(ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN, ROLES.OPD_DOCTOR),
+  validate(idParamSchema, 'params'),
+  postDischargePrescription
+);
+router.post(
+  '/prescriptions/:id/prepare-payment',
+  authorizeRoles(ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  postPrepareSelectedPayment
 );
 
 // Reports & PDF / Excel Exports

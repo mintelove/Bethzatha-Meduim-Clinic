@@ -115,6 +115,10 @@ describe('OPD Post-Prescription Auto-Advance & Reception Glowing One-Click Dispe
 
     await waitFor(() => expect(screen.getByText('Patient One')).toBeInTheDocument());
 
+    // Option A is selected by default; switch to Option B to verify existing workflow is preserved
+    expect(screen.getByTestId('rx-option-a-tab')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByTestId('rx-option-b-tab'));
+
     fireEvent.click(screen.getByRole('button', { name: /\+ Select/i }));
     fireEvent.change(screen.getByLabelText(/Dosage/i), { target: { value: '1 capsule' } });
     fireEvent.change(screen.getByLabelText(/Frequency/i), { target: { value: 'Three times daily' } });

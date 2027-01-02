@@ -71,7 +71,7 @@ const ultrasoundRequestSchema = new mongoose.Schema(
       ref: 'Invoice',
       default: null,
     },
-    idempotencyKey: { type: String, trim: true, default: null },
+    idempotencyKey: { type: String, trim: true },
     paymentStatus: {
       type: String,
       enum: ['AWAITING_PAYMENT', 'UNPAID', 'PAID', 'WAIVED'],
@@ -130,7 +130,13 @@ const ultrasoundRequestSchema = new mongoose.Schema(
 );
 
 ultrasoundRequestSchema.index({ requestNumber: 1 }, { unique: true });
-ultrasoundRequestSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
+ultrasoundRequestSchema.index(
+  { idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+  }
+);
 ultrasoundRequestSchema.index({ visitId: 1, createdAt: -1 });
 ultrasoundRequestSchema.index({ patientId: 1, createdAt: -1 });
 ultrasoundRequestSchema.index({ paymentStatus: 1, status: 1, createdAt: -1 });

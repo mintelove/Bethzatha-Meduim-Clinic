@@ -28,6 +28,7 @@ import {
   X,
   BedDouble,
   ChevronDown,
+  FileText,
   ChevronUp,
 } from 'lucide-react';
 import {
@@ -57,9 +58,12 @@ import PageContent from '../../components/layout/PageContent';
 import PatientHistoryModal from '../../components/common/PatientHistoryModal';
 import OpdSectionPreviewModal from '../../components/opd/OpdSectionPreviewModal';
 import PosPrescriptionPanel from '../../components/opd/PosPrescriptionPanel';
+import ManualPrescriptionPanel from '../../components/opd/ManualPrescriptionPanel';
 import ClinicAdmissionTab from '../../components/opd/ClinicAdmissionTab';
 import AutosaveStatusIndicator from '../../components/opd/AutosaveStatusIndicator';
 import { useConsultationAutosave } from '../../hooks/useConsultationAutosave';
+import { useAuth } from '../../context/AuthContext';
+import '../../styles/manual-prescription.css';
 
 const OpdUltrasoundPage = lazy(() => import('./OpdUltrasoundPage'));
 import {
@@ -80,6 +84,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   const navigate = useNavigate();
   const location = useLocation();
   const socketCtx = useSocket();
+  const { user: currentUser } = useAuth();
   const { showTransferSuccess } = useTransferSuccess();
 
   const [queueList, setQueueList] = useState([]);
@@ -171,6 +176,62 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
     clinicalIndication: '',
     priority: 'ROUTINE',
   });
+  const [usServiceOptions, setUsServiceOptions] = useState([
+    { examinationType: 'Abdominal Ultrasound', price: 500 },
+    { examinationType: 'Obstetric / Pelvic Ultrasound', price: 500 },
+    { examinationType: 'Pelvic Ultrasound', price: 500 },
+    { examinationType: 'Renal Ultrasound', price: 500 },
+    { examinationType: 'Thyroid Ultrasound', price: 500 },
+    { examinationType: 'Breast Ultrasound', price: 500 },
+    { examinationType: 'Prostate Ultrasound', price: 500 },
+    { examinationType: 'Soft Tissue Ultrasound', price: 500 },
+  ]);
+  const [usCurrency, setUsCurrency] = useState('ETB');
+
+  useEffect(() => {
+    if (tab !== 'investigations') return undefined;
+    let active = true;
+    if (typeof opdService.getUltrasoundMeta !== 'function') return undefined;
+    const refreshUsServices = () => {
+      opdService
+        .getUltrasoundMeta()
+        .then((meta) => {
+          if (!active) return;
+          if (Array.isArray(meta?.services) && meta.services.length > 0) {
+            setUsServiceOptions(meta.services);
+            setUsRequestForm((prev) =>
+              meta.services.some((s) => s.examinationType === prev.examinationType)
+                ? prev
+                : { ...prev, examinationType: meta.services[0].examinationType }
+            );
+          }
+          if (meta?.currency) setUsCurrency(meta.currency);
+        })
+        .catch(() => {});
+    };
+    refreshUsServices();
+    const socket = socketCtx?.socket;
+    if (socket) {
+      socket.on('settings:updated', refreshUsServices);
+    }
+    return () => {
+      active = false;
+      if (socket) {
+        socket.off('settings:updated', refreshUsServices);
+      }
+    };
+  }, [tab, socketCtx?.socket]);
+
+  const selectedInvUsService =
+    usServiceOptions.find((s) => s.examinationType === usRequestForm.examinationType) ||
+    usServiceOptions[0] ||
+    null;
+
+  // Digital prescription options: Option A (Manual, default) | Option B (Existing POS Digital)
+  const [rxOption, setRxOption] = useState('OPTION_A');
+  const [manualText, setManualText] = useState('');
+  const [manualNotes, setManualNotes] = useState('');
+  const [manualDraftId, setManualDraftId] = useState('');
 
   // Digital prescription form (uses shared createEmptyRxItem from constants/prescriptionOptions.js)
   const [rxMode, setRxMode] = useState('CLINIC_PHARMACY'); // CLINIC_PHARMACY | EXTERNAL_MANUAL
@@ -263,6 +324,10 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
   useEffect(() => {
     const queryTab = searchParams.get('tab');
     const labReqIdParam = searchParams.get('labRequestId');
+    const reviewOosParam = searchParams.get('reviewOos');
+    if (reviewOosParam === '1') {
+      setRxOption('OPTION_A');
+    }
     if (['vitals', 'consultation', 'ultrasound', 'investigations', 'results', 'prescription', 'admission', 'history'].includes(queryTab)) {
       setTab(queryTab);
     } else if (labReqIdParam) {
@@ -1220,19 +1285,20 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       });
       setUsRequestForm((prev) => ({ ...prev, clinicalIndication: '' }));
       await autosave.clearSection('investigations', activeVisit._id);
+      const chargedAmt = Number(res.ultrasoundRequest?.feeAmount ?? res.invoice?.totalAmount ?? 0);
       setFeedback({
         type: 'success',
-        message: `Ultrasound request ${res.ultrasoundRequest?.requestNumber || ''} (500.00 ETB) sent directly to Reception Cashier (${res.invoice?.invoiceNumber || ''}) — Patient NOT routed to Laboratory.`,
+        message: `Ultrasound request ${res.ultrasoundRequest?.requestNumber || ''} (${chargedAmt.toFixed(2)} ETB) sent directly to Reception Cashier (${res.invoice?.invoiceNumber || ''}) — Patient NOT routed to Laboratory.`,
       });
       showTransferSuccess({
         title: 'PATIENT SENT TO RECEPTION FOR ULTRASOUND PAYMENT SUCCESSFULLY!',
-        description: '500.00 ETB ultrasound invoice transferred to Reception Cashier. Examination unlocks after payment.',
+        description: `${chargedAmt.toFixed(2)} ETB ultrasound invoice transferred to Reception Cashier. Examination unlocks after payment.`,
         meta: [
           ...(res.ultrasoundRequest?.requestNumber
             ? [{ label: 'Request', value: res.ultrasoundRequest.requestNumber }]
             : []),
           ...(res.invoice?.invoiceNumber ? [{ label: 'Invoice', value: res.invoice.invoiceNumber }] : []),
-          { label: 'Amount', value: '500.00 ETB' },
+          { label: 'Amount', value: `${chargedAmt.toFixed(2)} ETB` },
         ],
         dedupeKey: `opd-us:${res.ultrasoundRequest?._id || res.invoice?._id}`,
       });
@@ -2488,12 +2554,12 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                   <ScanLine size={17} /> Ultrasound Examination Request (Independent Workflow)
                 </h3>
                 <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                  Send directly to Reception Cashier for 500.00 ETB payment. Once paid, Admin receives confirmation to perform and finalize the ultrasound report (bypasses Laboratory queue).
+                  Send directly to Reception Cashier for {Number(selectedInvUsService?.price ?? 500).toFixed(2)} {usCurrency} payment. Once paid, Admin receives confirmation to perform and finalize the ultrasound report (bypasses Laboratory queue).
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <span className="glass-sidebar__badge" style={{ background: 'rgba(20,184,166,0.16)', color: '#2dd4bf', fontWeight: 800 }}>
-                  Fixed Fee: 500.00 ETB
+                  Configured Fee: {Number(selectedInvUsService?.price ?? 500).toFixed(2)} {usCurrency}
                 </span>
                 <GlassButton
                   type="button"
@@ -2513,16 +2579,10 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                 label="Ultrasound Examination Type"
                 value={usRequestForm.examinationType}
                 onChange={(e) => setUsRequestForm((s) => ({ ...s, examinationType: e.target.value }))}
-                options={[
-                  { value: 'Abdominal Ultrasound', label: 'Abdominal Ultrasound (500 ETB)' },
-                  { value: 'Obstetric / Pelvic Ultrasound', label: 'Obstetric / Pelvic Ultrasound (500 ETB)' },
-                  { value: 'Pelvic Ultrasound', label: 'Pelvic Ultrasound (500 ETB)' },
-                  { value: 'Renal Ultrasound', label: 'Renal Ultrasound (500 ETB)' },
-                  { value: 'Thyroid Ultrasound', label: 'Thyroid Ultrasound (500 ETB)' },
-                  { value: 'Breast Ultrasound', label: 'Breast Ultrasound (500 ETB)' },
-                  { value: 'Prostate Ultrasound', label: 'Prostate Ultrasound (500 ETB)' },
-                  { value: 'Soft Tissue Ultrasound', label: 'Soft Tissue Ultrasound (500 ETB)' },
-                ]}
+                options={usServiceOptions.map((svc) => ({
+                  value: svc.examinationType,
+                  label: `${svc.examinationType} (${Number(svc.price).toFixed(0)} ${usCurrency})`,
+                }))}
               />
               <GlassSelect
                 label="Priority"
@@ -2559,7 +2619,7 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                   columns={[
                     { key: 'requestNumber', header: 'US Request #', render: (r) => <code>{r.requestNumber}</code> },
                     { key: 'examinationType', header: 'Examination' },
-                    { key: 'feeAmount', header: 'Fee', render: (r) => `${Number(r.feeAmount || 500).toFixed(2)} ETB` },
+                    { key: 'feeAmount', header: 'Fee', render: (r) => `${Number(r.feeAmount ?? 0).toFixed(2)} ${usCurrency}` },
                     {
                       key: 'paymentStatus',
                       header: 'Payment',
@@ -2614,7 +2674,9 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
                         }
                         return (
                           <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>Awaiting 500 ETB</span>
+                            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                              Awaiting {Number(r.feeAmount ?? 0).toFixed(0)} {usCurrency}
+                            </span>
                             {typeof opdService.cancelUltrasoundRequest === 'function' && (
                               <GlassButton
                                 size="sm"
@@ -3030,34 +3092,100 @@ export default function ConsultationWorkspacePage({ initialTab = 'vitals' }) {
       {/* TAB 5: DIGITAL PRESCRIPTION (CLINIC PHARMACY vs EXTERNAL/MANUAL) */}
       {tab === 'prescription' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <PosPrescriptionPanel
-            rxMode={rxMode}
-            setRxMode={setRxMode}
-            rxItems={rxItems}
-            setRxItems={setRxItems}
-            rxNotes={rxNotes}
-            setRxNotes={setRxNotes}
-            rxEvaluation={rxEvaluation}
-            stockMedicines={stockMedicines}
-            medSearchQuery={medSearchQuery}
-            setMedSearchQuery={setMedSearchQuery}
-            medSearchInputRef={medSearchInputRef}
-            rxDraftSavedAt={rxDraftSavedAt}
-            savingRxDraft={savingRxDraft}
-            submitting={submitting}
-            activeVisit={activeVisit}
-            pendingClinicPrescriptions={pendingClinicPrescriptions}
-            lastSavedExternalRx={lastSavedExternalRx}
-            createEmptyRxItem={createEmptyRxItem}
-            onSaveDraft={handleSavePrescriptionDraft}
-            onClearForm={handleClearPrescriptionForm}
-            onOpenPreview={() => setActivePreviewSection('prescription')}
-            onOpenReview={handleOpenPrescriptionReview}
-            onCompleteVisit={handleCompleteVisit}
-            onPrintExternalRx={handlePrintPrescriptionPdf}
-            rxInlineError={rxInlineError}
-            onDismissInlineError={() => setRxInlineError('')}
-          />
+          {/* Prescription Method Switcher: Option A (Default) vs Option B (Existing) */}
+          <div className="mrx-switcher" role="tablist" aria-label="Digital prescription options">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rxOption === 'OPTION_A'}
+              data-testid="rx-option-a-tab"
+              className={`mrx-switch-btn ${rxOption === 'OPTION_A' ? 'mrx-switch-btn--active' : ''}`}
+              onClick={() => setRxOption('OPTION_A')}
+            >
+              <span className="mrx-switch-btn__title">
+                <FileText size={16} />
+                Option A — Manual Digital Prescription
+                <span className="mrx-default-tag">Default</span>
+              </span>
+              <span className="mrx-switch-btn__sub">
+                Word-style free writing, doctor review &amp; approval, Reception live stock check
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rxOption === 'OPTION_B'}
+              data-testid="rx-option-b-tab"
+              className={`mrx-switch-btn ${rxOption === 'OPTION_B' ? 'mrx-switch-btn--active' : ''}`}
+              onClick={() => setRxOption('OPTION_B')}
+            >
+              <span className="mrx-switch-btn__title">
+                <Pill size={16} />
+                Option B — Existing Digital Prescription
+              </span>
+              <span className="mrx-switch-btn__sub">
+                Current catalog-linked POS prescription workflow (unchanged)
+              </span>
+            </button>
+          </div>
+
+          {rxOption === 'OPTION_A' ? (
+            <ManualPrescriptionPanel
+              activeVisit={activeVisit}
+              doctorUser={currentUser}
+              manualText={manualText}
+              setManualText={setManualText}
+              manualNotes={manualNotes}
+              setManualNotes={setManualNotes}
+              manualDraftId={manualDraftId}
+              setManualDraftId={setManualDraftId}
+              prescriptions={currentVisitTimeline?.prescriptions || []}
+              stockMedicines={stockMedicines}
+              focusRxId={searchParams.get('rxId') || ''}
+              onRefreshVisitData={loadWorkspace}
+              onPrintPrescriptionPdf={handlePrintPrescriptionPdf}
+              onNotify={(note) => {
+                setFeedback(note);
+                if (note?.message) {
+                  pushRxToast({
+                    type: note.type || 'info',
+                    title: note.type === 'danger' ? 'PRESCRIPTION ERROR' : 'PRESCRIPTION UPDATE',
+                    message: note.message,
+                  });
+                }
+              }}
+            />
+          ) : (
+            <PosPrescriptionPanel
+              rxMode={rxMode}
+              setRxMode={setRxMode}
+              rxItems={rxItems}
+              setRxItems={setRxItems}
+              rxNotes={rxNotes}
+              setRxNotes={setRxNotes}
+              rxEvaluation={rxEvaluation}
+              stockMedicines={stockMedicines}
+              medSearchQuery={medSearchQuery}
+              setMedSearchQuery={setMedSearchQuery}
+              medSearchInputRef={medSearchInputRef}
+              rxDraftSavedAt={rxDraftSavedAt}
+              savingRxDraft={savingRxDraft}
+              submitting={submitting}
+              activeVisit={activeVisit}
+              pendingClinicPrescriptions={pendingClinicPrescriptions}
+              lastSavedExternalRx={lastSavedExternalRx}
+              createEmptyRxItem={createEmptyRxItem}
+              onSaveDraft={handleSavePrescriptionDraft}
+              onClearForm={handleClearPrescriptionForm}
+              onOpenPreview={() => setActivePreviewSection('prescription')}
+              onOpenReview={handleOpenPrescriptionReview}
+              onCompleteVisit={handleCompleteVisit}
+              onPrintExternalRx={handlePrintPrescriptionPdf}
+              rxInlineError={rxInlineError}
+              onDismissInlineError={() => setRxInlineError('')}
+            />
+          )}
 
           <GlassPanel>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>

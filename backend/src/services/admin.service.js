@@ -1572,10 +1572,55 @@ export const updateClinicSettings = async (payload, actor, reqMeta = {}) => {
   const prevRegFee = Number(settings.registrationFee ?? 100);
   const prevMaxDays = Number(settings.receptionMaxReportDays ?? 7);
   const prevBedFee = Number(settings.bedAdmissionDailyFee ?? 400);
+  const prevUsFee = Number(settings.ultrasoundFee ?? 500);
+  const prevUsServicesJson = JSON.stringify(settings.ultrasoundServices || []);
   const now = new Date();
 
   for (const [k, v] of Object.entries(payload)) {
     if (v !== undefined) settings[k] = v;
+  }
+
+  if (Array.isArray(payload.ultrasoundServices)) {
+    const seen = new Set();
+    const cleaned = [];
+    for (const s of payload.ultrasoundServices) {
+      const name = String(s?.examinationType || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleaned.push({
+        examinationType: name,
+        price: Number(s.price),
+        isActive: s.isActive !== false,
+      });
+    }
+    settings.ultrasoundServices = cleaned;
+    settings.ultrasoundExamTypes = cleaned.filter((s) => s.isActive).map((s) => s.examinationType);
+  } else if (Array.isArray(payload.ultrasoundExamTypes)) {
+    const existingMap = new Map(
+      (settings.ultrasoundServices || []).map((s) => [String(s.examinationType || '').trim().toLowerCase(), s])
+    );
+    const defaultPrice = Number(settings.ultrasoundFee ?? 500);
+    settings.ultrasoundServices = payload.ultrasoundExamTypes
+      .map((raw) => String(raw || '').trim())
+      .filter(Boolean)
+      .map((name) => {
+        const prev = existingMap.get(name.toLowerCase());
+        return {
+          examinationType: name,
+          price: prev ? Number(prev.price) : defaultPrice,
+          isActive: true,
+        };
+      });
+  }
+
+  if (
+    (payload.ultrasoundFee !== undefined && Number(payload.ultrasoundFee) !== prevUsFee) ||
+    JSON.stringify(settings.ultrasoundServices || []) !== prevUsServicesJson
+  ) {
+    settings.ultrasoundFeeUpdatedAt = now;
+    settings.ultrasoundFeeUpdatedBy = actor._id;
   }
 
   if (payload.registrationFee !== undefined && Number(payload.registrationFee) !== prevRegFee) {
@@ -1607,18 +1652,30 @@ export const updateClinicSettings = async (payload, actor, reqMeta = {}) => {
       newReceptionMaxReportDays: settings.receptionMaxReportDays,
       previousBedAdmissionDailyFee: prevBedFee,
       newBedAdmissionDailyFee: settings.bedAdmissionDailyFee,
+      previousUltrasoundFee: prevUsFee,
+      newUltrasoundFee: settings.ultrasoundFee,
+      ultrasoundServicesCount: (settings.ultrasoundServices || []).length,
     },
     reqMeta,
   });
 
   const io = getIO();
-  if (io) io.emit('settings:updated', { clinicNameEn: settings.clinicNameEn, currency: settings.currency, bedAdmissionDailyFee: settings.bedAdmissionDailyFee });
+  if (io) {
+    io.emit('settings:updated', {
+      clinicNameEn: settings.clinicNameEn,
+      currency: settings.currency,
+      bedAdmissionDailyFee: settings.bedAdmissionDailyFee,
+      ultrasoundFee: settings.ultrasoundFee,
+      ultrasoundServices: settings.ultrasoundServices || [],
+    });
+  }
 
   await settings.populate([
     { path: 'updatedBy', select: 'username displayName' },
     { path: 'registrationFeeUpdatedBy', select: 'username displayName' },
     { path: 'receptionMaxReportDaysUpdatedBy', select: 'username displayName' },
     { path: 'bedAdmissionFeeUpdatedBy', select: 'username displayName' },
+    { path: 'ultrasoundFeeUpdatedBy', select: 'username displayName' },
   ]);
 
   return settings.toObject();

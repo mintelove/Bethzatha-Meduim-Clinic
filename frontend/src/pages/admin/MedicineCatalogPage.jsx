@@ -185,7 +185,7 @@ export default function MedicineCatalogPage() {
     category: 'Antibiotics',
     unit: 'TAB',
     sellingPrice: '300',
-    purchasePrice: '200',
+    purchasePrice: '',
     reorderLevel: '20',
     description: '',
     isActive: true,
@@ -291,7 +291,7 @@ export default function MedicineCatalogPage() {
       category: activeCategoryOptions[0]?.value || 'Antibiotics',
       unit: 'TAB',
       sellingPrice: '300',
-      purchasePrice: '200',
+      purchasePrice: '',
       reorderLevel: '20',
       description: '',
       isActive: true,
@@ -319,7 +319,10 @@ export default function MedicineCatalogPage() {
       category: med.category || '',
       unit: med.unit || 'TAB',
       sellingPrice: String(med.sellingPrice ?? 300),
-      purchasePrice: String(med.purchasePrice ?? 200),
+      purchasePrice:
+        med.purchasePrice !== null && med.purchasePrice !== undefined
+          ? String(med.purchasePrice)
+          : '',
       reorderLevel: String(med.reorderLevel ?? 20),
       description: med.description || '',
       isActive: Boolean(med.isActive),
@@ -396,8 +399,14 @@ export default function MedicineCatalogPage() {
     e.preventDefault();
     try {
       const sellingPriceNum = Number(medForm.sellingPrice);
-      const purchasePriceNum = Number(medForm.purchasePrice || 0);
-      if (Number.isNaN(sellingPriceNum) || sellingPriceNum < 0 || Number.isNaN(purchasePriceNum) || purchasePriceNum < 0) {
+      const rawPurchaseStr = String(medForm.purchasePrice ?? '').trim();
+      const hasPurchaseInput = rawPurchaseStr !== '';
+      const purchasePriceNum = hasPurchaseInput ? Number(rawPurchaseStr) : null;
+      if (
+        Number.isNaN(sellingPriceNum) ||
+        sellingPriceNum < 0 ||
+        (hasPurchaseInput && (Number.isNaN(purchasePriceNum) || purchasePriceNum < 0))
+      ) {
         setFeedback({ type: 'danger', message: 'Prices must be valid non-negative numbers.' });
         return;
       }
@@ -768,11 +777,16 @@ export default function MedicineCatalogPage() {
     {
       key: 'purchasePrice',
       header: 'Purchase',
-      render: (r) => (
-        <span style={{ fontWeight: 600 }}>
-          {Number(r.purchasePrice ?? 0).toFixed(2)} {r.currency || 'ETB'}
-        </span>
-      ),
+      render: (r) =>
+        r.purchasePrice === null || r.purchasePrice === undefined ? (
+          <span style={{ color: 'var(--text-muted)', fontStyle: 'italic', fontSize: '0.8rem' }}>
+            Not Set
+          </span>
+        ) : (
+          <span style={{ fontWeight: 600 }}>
+            {Number(r.purchasePrice).toFixed(2)} {r.currency || 'ETB'}
+          </span>
+        ),
     },
     {
       key: 'sellingPrice',
@@ -787,7 +801,15 @@ export default function MedicineCatalogPage() {
       key: 'profitPerUnit',
       header: 'Profit / Unit',
       render: (r) => {
-        const unitProfit = r.profitPerUnit ?? (Number(r.sellingPrice || 0) - Number(r.purchasePrice || 0));
+        const hasCost = r.purchasePrice !== null && r.purchasePrice !== undefined;
+        if (!hasCost && r.profitPerUnit == null) {
+          return (
+            <span style={{ color: 'var(--text-muted)', fontStyle: 'italic', fontSize: '0.8rem' }}>
+              Pending Cost
+            </span>
+          );
+        }
+        const unitProfit = r.profitPerUnit ?? (Number(r.sellingPrice || 0) - Number(r.purchasePrice));
         return (
           <span
             style={{
@@ -867,9 +889,12 @@ export default function MedicineCatalogPage() {
     },
   ];
 
-  const manageUnitProfit = manageMed
-    ? manageMed.profitPerUnit ?? Number(manageMed.sellingPrice || 0) - Number(manageMed.purchasePrice || 0)
-    : 0;
+  const manageHasCost = manageMed
+    ? manageMed.purchasePrice !== null && manageMed.purchasePrice !== undefined
+    : false;
+  const manageUnitProfit = manageMed && manageHasCost
+    ? manageMed.profitPerUnit ?? Number(manageMed.sellingPrice || 0) - Number(manageMed.purchasePrice)
+    : null;
 
   return (
     <PageContent>
@@ -1086,7 +1111,10 @@ export default function MedicineCatalogPage() {
               medicines.map((r) => {
                 const badgeStyle = STOCK_STATUS_STYLE[r.stockStatus] || {};
                 const displayQty = r.totalQuantity ?? r.availableQuantity ?? 0;
-                const unitProfit = r.profitPerUnit ?? (Number(r.sellingPrice || 0) - Number(r.purchasePrice || 0));
+                const hasCost = r.purchasePrice !== null && r.purchasePrice !== undefined;
+                const unitProfit = hasCost
+                  ? r.profitPerUnit ?? (Number(r.sellingPrice || 0) - Number(r.purchasePrice))
+                  : null;
                 const currency = r.currency || 'ETB';
 
                 return (
@@ -1110,7 +1138,11 @@ export default function MedicineCatalogPage() {
                     <div className="catalog-mobile-metrics">
                       <div>
                         <span style={{ color: 'var(--text-muted)' }}>Purchase: </span>
-                        <strong>{Number(r.purchasePrice ?? 0).toFixed(0)} {currency}</strong>
+                        {hasCost ? (
+                          <strong>{Number(r.purchasePrice).toFixed(0)} {currency}</strong>
+                        ) : (
+                          <strong style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Not Set</strong>
+                        )}
                       </div>
                       <div>
                         <span style={{ color: 'var(--text-muted)' }}>Selling: </span>
@@ -1118,9 +1150,13 @@ export default function MedicineCatalogPage() {
                       </div>
                       <div>
                         <span style={{ color: 'var(--text-muted)' }}>Profit/Unit: </span>
-                        <strong style={{ color: unitProfit >= 0 ? 'var(--status-success)' : 'var(--status-danger)' }}>
-                          {unitProfit >= 0 ? `+${Number(unitProfit).toFixed(0)}` : Number(unitProfit).toFixed(0)} {currency}
-                        </strong>
+                        {unitProfit === null ? (
+                          <strong style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Pending</strong>
+                        ) : (
+                          <strong style={{ color: unitProfit >= 0 ? 'var(--status-success)' : 'var(--status-danger)' }}>
+                            {unitProfit >= 0 ? `+${Number(unitProfit).toFixed(0)}` : Number(unitProfit).toFixed(0)} {currency}
+                          </strong>
+                        )}
                       </div>
                       <div>
                         <span style={{ color: 'var(--text-muted)' }}>Available: </span>
@@ -1221,7 +1257,11 @@ export default function MedicineCatalogPage() {
                 </div>
                 <div>
                   <span style={{ color: 'var(--text-muted)' }}>Purchase Price: </span>
-                  <strong>{Number(manageMed.purchasePrice ?? 0).toFixed(2)} {manageMed.currency || 'ETB'}</strong>
+                  {manageHasCost ? (
+                    <strong>{Number(manageMed.purchasePrice).toFixed(2)} {manageMed.currency || 'ETB'}</strong>
+                  ) : (
+                    <strong style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Not Set (Optional)</strong>
+                  )}
                 </div>
                 <div>
                   <span style={{ color: 'var(--text-muted)' }}>Selling Price: </span>
@@ -1229,10 +1269,14 @@ export default function MedicineCatalogPage() {
                 </div>
                 <div style={{ gridColumn: '1 / -1' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Profit / Unit: </span>
-                  <strong style={{ color: manageUnitProfit >= 0 ? 'var(--status-success)' : 'var(--status-danger)' }}>
-                    {manageUnitProfit >= 0 ? `+${Number(manageUnitProfit).toFixed(2)}` : Number(manageUnitProfit).toFixed(2)}{' '}
-                    {manageMed.currency || 'ETB'}
-                  </strong>
+                  {manageUnitProfit === null ? (
+                    <strong style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Pending purchase price</strong>
+                  ) : (
+                    <strong style={{ color: manageUnitProfit >= 0 ? 'var(--status-success)' : 'var(--status-danger)' }}>
+                      {manageUnitProfit >= 0 ? `+${Number(manageUnitProfit).toFixed(2)}` : Number(manageUnitProfit).toFixed(2)}{' '}
+                      {manageMed.currency || 'ETB'}
+                    </strong>
+                  )}
                 </div>
               </div>
             </div>
@@ -1395,14 +1439,16 @@ export default function MedicineCatalogPage() {
         maxWidth="700px"
       >
         {(() => {
-          const pCost = Number(medForm.purchasePrice || 0);
+          const rawPCostStr = String(medForm.purchasePrice ?? '').trim();
+          const hasPCost = rawPCostStr !== '' && !Number.isNaN(Number(rawPCostStr));
+          const pCost = hasPCost ? Number(rawPCostStr) : null;
           const sPrice = Number(medForm.sellingPrice || 0);
-          const unitProfit = sPrice - pCost;
+          const unitProfit = hasPCost ? sPrice - pCost : null;
           const initQty = Number(medForm.initialQty || 0);
-          const totalPurchaseCost = initQty * pCost;
+          const totalPurchaseCost = hasPCost ? initQty * pCost : null;
           const expectedSalesValue = initQty * sPrice;
-          const expectedBatchProfit = expectedSalesValue - totalPurchaseCost;
-          const marginPct = sPrice > 0 ? ((unitProfit / sPrice) * 100).toFixed(1) : '0.0';
+          const expectedBatchProfit = hasPCost ? expectedSalesValue - totalPurchaseCost : null;
+          const marginPct = hasPCost && sPrice > 0 ? ((unitProfit / sPrice) * 100).toFixed(1) : null;
           return (
             <form onSubmit={handleSaveMedicine} className="bmc-form">
               {/* 1. Basic Information */}
@@ -1537,8 +1583,8 @@ export default function MedicineCatalogPage() {
                     type="number"
                     step="0.01"
                     min="0"
-                    label="Purchase Price (ETB) *"
-                    required
+                    label="Purchase Price (ETB) (Optional)"
+                    placeholder="Leave blank if unknown"
                     value={medForm.purchasePrice}
                     onChange={(e) => setMedForm((p) => ({ ...p, purchasePrice: e.target.value }))}
                   />
@@ -1567,20 +1613,38 @@ export default function MedicineCatalogPage() {
                     gap: '0.5rem',
                     padding: '0.6rem 0.75rem',
                     borderRadius: '0.55rem',
-                    background: unitProfit >= 0 ? 'var(--status-success-bg)' : 'var(--status-danger-bg)',
-                    color: unitProfit >= 0 ? 'var(--status-success)' : 'var(--status-danger)',
+                    background:
+                      unitProfit === null
+                        ? 'var(--surface-elevated, rgba(148,163,184,0.14))'
+                        : unitProfit >= 0
+                          ? 'var(--status-success-bg)'
+                          : 'var(--status-danger-bg)',
+                    color:
+                      unitProfit === null
+                        ? 'var(--text-secondary)'
+                        : unitProfit >= 0
+                          ? 'var(--status-success)'
+                          : 'var(--status-danger)',
                     fontSize: '0.82rem',
                     fontWeight: 700,
                   }}
                 >
-                  <div>
-                    Gross Profit / Unit: {unitProfit >= 0 ? `+${unitProfit.toFixed(2)}` : unitProfit.toFixed(2)} ETB ({marginPct}% margin)
-                  </div>
-                  {initQty > 0 && !editingMed && (
+                  {unitProfit === null ? (
+                    <div>
+                      Purchase price not entered yet — profit calculation will begin once you enter it via Edit.
+                    </div>
+                  ) : (
                     <>
-                      <div>Total Purchase Cost: {totalPurchaseCost.toFixed(2)} ETB</div>
-                      <div>Expected Sales Value: {expectedSalesValue.toFixed(2)} ETB</div>
-                      <div>Expected Gross Profit: {expectedBatchProfit >= 0 ? `+${expectedBatchProfit.toFixed(2)}` : expectedBatchProfit.toFixed(2)} ETB</div>
+                      <div>
+                        Gross Profit / Unit: {unitProfit >= 0 ? `+${unitProfit.toFixed(2)}` : unitProfit.toFixed(2)} ETB ({marginPct}% margin)
+                      </div>
+                      {initQty > 0 && !editingMed && (
+                        <>
+                          <div>Total Purchase Cost: {totalPurchaseCost.toFixed(2)} ETB</div>
+                          <div>Expected Sales Value: {expectedSalesValue.toFixed(2)} ETB</div>
+                          <div>Expected Gross Profit: {expectedBatchProfit >= 0 ? `+${expectedBatchProfit.toFixed(2)}` : expectedBatchProfit.toFixed(2)} ETB</div>
+                        </>
+                      )}
                     </>
                   )}
                 </div>

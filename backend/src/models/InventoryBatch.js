@@ -12,7 +12,7 @@ const inventoryBatchSchema = new mongoose.Schema(
     expiryDate: { type: Date, default: null },
     initialQuantity: { type: Number, required: true, min: 1 },
     remainingQuantity: { type: Number, required: true, min: 0 },
-    unitCost: { type: Number, default: 0, min: 0 },
+    unitCost: { type: Number, default: null, min: 0 },
     sellingPrice: { type: Number, default: null, min: 0 },
     isVerified: { type: Boolean, default: true },
     verifiedBy: {

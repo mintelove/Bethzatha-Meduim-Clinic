@@ -233,7 +233,7 @@ export default function CashierPage() {
       });
       const categoryDescMap = {
         LABORATORY: 'Payment confirmed and paid request sent to Laboratory/Radiology.',
-        ULTRASOUND: 'Payment confirmed (500.00 ETB). OPD Doctor notified and paid request sent to Admin Ultrasound Queue.',
+        ULTRASOUND: 'Payment confirmed. OPD Doctor notified and paid request unlocked for Ultrasound Examination.',
         MEDICINE: 'Payment confirmed and prescription unlocked for Pharmacy dispensing.',
       };
       showTransferSuccess({
@@ -464,10 +464,10 @@ export default function CashierPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.7rem' }}>
               <div>
                 <h3 style={{ fontSize: '0.98rem', fontWeight: 800 }}>
-                  Ultrasound Payment Queue (500.00 ETB Required)
+                  Ultrasound Payment Queue
                 </h3>
                 <p style={{ fontSize: '0.79rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                  Collect 500.00 ETB to issue official receipt, notify the requesting OPD Doctor, and unlock Admin examination.
+                  Collect the configured ultrasound fee shown on each invoice to issue the official receipt, notify the requesting OPD Doctor, and unlock the examination.
                 </p>
               </div>
               <span className="glass-sidebar__badge" style={{ background: 'var(--wf-pending-bg)', color: 'var(--wf-pending)' }}>
@@ -509,6 +509,17 @@ export default function CashierPage() {
                         <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                           {inv.ultrasoundRequest?.examinationType || 'Ultrasound Examination'} · Visit:{' '}
                           <code>{inv.visitId?.visitNumber || '—'}</code>
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                          Referring Doctor:{' '}
+                          <strong>
+                            {inv.ultrasoundRequest?.requestedBy?.displayName ||
+                              inv.ultrasoundRequest?.requestedBy?.username ||
+                              'OPD Doctor'}
+                          </strong>
+                          {inv.ultrasoundRequest?.clinicalIndication
+                            ? ` · Indication: ${inv.ultrasoundRequest.clinicalIndication}`
+                            : ''}
                         </div>
                         <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                           {inv.ultrasoundRequest?.requestNumber ? `${inv.ultrasoundRequest.requestNumber} · ` : ''}
@@ -665,7 +676,7 @@ export default function CashierPage() {
                   { value: 'ALL', label: `${t('cashier.category')}: ${t('common.all')}` },
                   { value: 'REGISTRATION_CONSULTATION', label: 'REGISTRATION_CONSULTATION' },
                   { value: 'LABORATORY', label: 'LABORATORY' },
-                  { value: 'ULTRASOUND', label: 'ULTRASOUND (500 ETB)' },
+                  { value: 'ULTRASOUND', label: 'ULTRASOUND' },
                   { value: 'BED_ADMISSION', label: 'BED_ADMISSION (Inpatient)' },
                   { value: 'PHARMACY', label: 'PHARMACY' },
                   { value: 'PHARMACY_WALK_IN', label: 'PHARMACY_WALK_IN' },

@@ -182,6 +182,31 @@ export const storeService = {
     return res.data;
   },
 
+  async receiveManualPrescription(prescriptionId) {
+    const res = await api.post(`/store/prescriptions/${prescriptionId}/receive`);
+    return res.data.data;
+  },
+
+  async checkManualPrescriptionStock(prescriptionId, payload) {
+    const res = await api.post(`/store/prescriptions/${prescriptionId}/stock-check`, payload);
+    return res.data.data;
+  },
+
+  async reportManualPrescriptionOutOfStock(prescriptionId, payload) {
+    const res = await api.post(`/store/prescriptions/${prescriptionId}/report-out-of-stock`, payload);
+    return res.data.data;
+  },
+
+  async dischargePrescription(prescriptionId) {
+    const res = await api.post(`/store/prescriptions/${prescriptionId}/discharge`);
+    return res.data.data;
+  },
+
+  async prepareSelectedPayment(prescriptionId, payload = {}) {
+    const res = await api.post(`/store/prescriptions/${prescriptionId}/prepare-payment`, payload);
+    return res.data.data;
+  },
+
   async getProfitAnalytics(params = {}) {
     const res = await api.get('/store/profit', { params });
     return res.data.data;

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ClinicLoadingAnimation } from '../../components/common/ClinicLoadingAnimation';
 import {
@@ -40,6 +40,8 @@ export default function WalkInPharmacyPosPage() {
   const { t } = useTranslation();
   const socketCtx = useSocket();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const hydratedRxRef = useRef('');
   const { showTransferSuccess } = useTransferSuccess();
 
   const [tab, setTab] = useState(() => (searchParams.get('tab') === 'HISTORY' ? 'HISTORY' : 'NEW_SALE'));
@@ -71,20 +73,166 @@ export default function WalkInPharmacyPosPage() {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [receipt, setReceipt] = useState(null);
+  const [linkedRx, setLinkedRx] = useState(null);
+  const [oosRxMedicines, setOosRxMedicines] = useState([]);
+  const [unmatchedRxMedicines, setUnmatchedRxMedicines] = useState([]);
+  const [priceChangeConfirmed, setPriceChangeConfirmed] = useState(false);
+  const [notifyingOos, setNotifyingOos] = useState(false);
+  const linkedRxId = searchParams.get('prescriptionId') || '';
 
   const loadPosData = useCallback(async () => {
     setLoading(true);
     try {
       const [pol, stockRes, salesRes] = await Promise.all([
         receptionService.getBillingPolicy(),
-        receptionService.getStockOverview({ limit: 100 }),
+        receptionService.getStockOverview({ limit: 500 }),
         storeService.listWalkInSales({ q: historyQuery.trim() || undefined, limit: 30 }),
       ]);
+      const freshItems = stockRes?.items || [];
       setPolicy(pol);
-      setMedicines(stockRes?.items || []);
+      setMedicines(freshItems);
       setSalesHistory(salesRes?.sales || []);
-      if (pol.enabledPaymentMethods?.length && !pol.enabledPaymentMethods.includes(paymentMethod)) {
-        setPaymentMethod(pol.enabledPaymentMethods[0]);
+      if (Array.isArray(pol.enabledPaymentMethods) && pol.enabledPaymentMethods.length > 0) {
+        setPaymentMethod((prev) =>
+          pol.enabledPaymentMethods.includes(prev) ? prev : pol.enabledPaymentMethods[0]
+        );
+      } else {
+        setPaymentMethod('');
+      }
+
+      if (linkedRxId) {
+        const rxDetail = await storeService.getPrescriptionDetail(linkedRxId).catch(() => null);
+        if (rxDetail) {
+          setLinkedRx(rxDetail);
+          if (hydratedRxRef.current !== linkedRxId) {
+            hydratedRxRef.current = linkedRxId;
+            setPriceChangeConfirmed(false);
+            if (rxDetail.patientId?._id) {
+              setCustomerType('PATIENT');
+              setSelectedPatientId(rxDetail.patientId._id);
+              setPatientResults([rxDetail.patientId]);
+              setPatientQuery(rxDetail.patientId.fullName || '');
+            }
+
+            const statePreselected = Array.isArray(location.state?.preselectedItems)
+              ? location.state.preselectedItems
+              : [];
+            const stateUnmatched = Array.isArray(location.state?.unmatchedManualMedicines)
+              ? location.state.unmatchedManualMedicines
+              : [];
+
+            const persistedMatched = (Array.isArray(rxDetail.stockCheck?.items) ? rxDetail.stockCheck.items : [])
+              .filter((it) => Boolean(it.matchedMedicineId))
+              .map((it) => ({
+                medicineId: String(it.matchedMedicineId?._id || it.matchedMedicineId),
+                medicineName: it.matchedMedicineName || it.medicineName,
+                manualEntryName: it.medicineName || '',
+                quantity: Math.max(1, Number(it.requestedQty || 1)),
+                sellingPriceAtMatch: Number(it.unitPrice || 0),
+                source: it.source === 'PHARMACY_SEARCH' ? 'PHARMACY_SEARCH' : 'MANUAL_TEXT_MATCHED',
+              }));
+
+            const persistedUnmatched = (Array.isArray(rxDetail.stockCheck?.items) ? rxDetail.stockCheck.items : [])
+              .filter((it) => !it.matchedMedicineId && (it.medicineName || '').trim())
+              .map((it) => ({
+                medicineName: it.medicineName.trim(),
+                requestedQty: Math.max(1, Number(it.requestedQty || 1)),
+                reason: it.note || 'Not yet matched to pharmacy inventory',
+              }));
+
+            const doctorSelected = (Array.isArray(rxDetail.selectedMedicines) ? rxDetail.selectedMedicines : []).map(
+              (s) => ({
+                medicineId: String(s.medicineId?._id || s.medicineId || ''),
+                medicineName: s.liveMedicineName || s.medicineName || '',
+                manualEntryName: '',
+                quantity: Math.max(1, Number(s.requestedQty || 1)),
+                sellingPriceAtMatch: Number(s.sellingPriceAtCheck || 0),
+                source: 'PHARMACY_SEARCH',
+              })
+            );
+
+            // Merge candidates: doctor-searched + Reception-matched (router state takes precedence over persisted stockCheck)
+            const candidateMap = new Map();
+            const addCandidate = (c) => {
+              const id = String(c.medicineId || '');
+              if (!id) return;
+              if (candidateMap.has(id)) {
+                const prev = candidateMap.get(id);
+                candidateMap.set(id, {
+                  ...prev,
+                  quantity: Math.max(prev.quantity, Number(c.quantity || 1)),
+                });
+              } else {
+                candidateMap.set(id, {
+                  medicineId: id,
+                  medicineName: c.medicineName,
+                  manualEntryName: c.manualEntryName || '',
+                  quantity: Math.max(1, Number(c.quantity || 1)),
+                  snapshotPrice: Number(c.sellingPriceAtMatch || 0),
+                  source: c.source || 'MANUAL_TEXT_MATCHED',
+                });
+              }
+            };
+
+            doctorSelected.forEach(addCandidate);
+            (statePreselected.length > 0 ? statePreselected : persistedMatched).forEach(addCandidate);
+
+            const loadedCart = [];
+            const unavailable = [];
+            for (const cand of candidateMap.values()) {
+              const liveMed = freshItems.find((m) => String(m._id) === cand.medicineId);
+              const avail = Number(liveMed?.availableQuantity ?? 0);
+              const livePrice = Number(liveMed?.sellingPrice ?? 0);
+              if (!liveMed || liveMed.isActive === false || avail < cand.quantity || livePrice <= 0) {
+                unavailable.push({
+                  medicineId: cand.medicineId,
+                  medicineName: cand.medicineName || liveMed?.medicineName || 'Medicine',
+                  requestedQty: cand.quantity,
+                  availableQty: avail,
+                  reason: !liveMed
+                    ? 'Product not found in active catalog'
+                    : livePrice <= 0
+                      ? 'Selling price not configured'
+                      : `Insufficient stock (${avail} available, ${cand.quantity} requested)`,
+                });
+              } else {
+                loadedCart.push({
+                  medicineId: liveMed._id,
+                  name: liveMed.medicineName || `${liveMed.genericName} ${liveMed.strength || ''}`.trim(),
+                  unit: liveMed.unit || 'unit',
+                  sellingPrice: livePrice,
+                  snapshotPrice: cand.snapshotPrice > 0 ? cand.snapshotPrice : livePrice,
+                  priceChanged: cand.snapshotPrice > 0 && Number(cand.snapshotPrice.toFixed(2)) !== Number(livePrice.toFixed(2)),
+                  maxAvailable: avail,
+                  quantity: cand.quantity,
+                  source: cand.source,
+                  manualEntryName: cand.manualEntryName,
+                });
+              }
+            }
+
+            // Include any manual entries that were neither matched nor already listed in unmatched
+            const resolvedManualNames = new Set([
+              ...[...candidateMap.values()].map((c) => (c.manualEntryName || c.medicineName || '').toLowerCase()),
+              ...unavailable.map((u) => (u.medicineName || '').toLowerCase()),
+              ...(stateUnmatched.length > 0 ? stateUnmatched : persistedUnmatched).map((u) => (u.medicineName || '').toLowerCase()),
+            ]);
+            const extraUnmatched = (Array.isArray(rxDetail.manualEntries) ? rxDetail.manualEntries : [])
+              .filter((me) => (me.medicineName || '').trim() && !resolvedManualNames.has(me.medicineName.trim().toLowerCase()))
+              .map((me) => ({
+                medicineName: me.medicineName.trim(),
+                requestedQty: 1,
+                reason: 'Manual entry not yet matched to pharmacy inventory',
+              }));
+
+            setCart(loadedCart);
+            setOosRxMedicines(unavailable);
+            setUnmatchedRxMedicines([
+              ...(stateUnmatched.length > 0 ? stateUnmatched : persistedUnmatched),
+              ...extraUnmatched,
+            ]);
+          }
+        }
       }
     } catch (err) {
       setFeedback({
@@ -94,7 +242,7 @@ export default function WalkInPharmacyPosPage() {
     } finally {
       setLoading(false);
     }
-  }, [historyQuery, paymentMethod]);
+  }, [historyQuery, linkedRxId, location.state]);
 
   useEffect(() => {
     loadPosData();
@@ -160,6 +308,7 @@ export default function WalkInPharmacyPosPage() {
   };
 
   const cartTotal = cart.reduce((s, c) => s + c.sellingPrice * c.quantity, 0);
+  const priceChangedItems = cart.filter((c) => Boolean(c.priceChanged));
   const currency = policy.currency || 'ETB';
 
   const handleCheckout = async (e) => {
@@ -168,6 +317,45 @@ export default function WalkInPharmacyPosPage() {
     if (customerType === 'PATIENT' && !selectedPatientId) {
       setFeedback({ type: 'danger', message: 'Select a registered patient or switch to Walk-in Customer.' });
       return;
+    }
+    if (priceChangedItems.length > 0 && !priceChangeConfirmed) {
+      setFeedback({
+        type: 'warning',
+        message: 'One or more selling prices changed since selection. Please confirm the updated live price checkbox before completing checkout.',
+      });
+      return;
+    }
+    const overStockItem = cart.find((c) => c.quantity > c.maxAvailable || c.maxAvailable <= 0);
+    if (overStockItem) {
+      setFeedback({
+        type: 'danger',
+        message: `Insufficient live stock for ${overStockItem.name} (available: ${overStockItem.maxAvailable}, requested: ${overStockItem.quantity}).`,
+      });
+      return;
+    }
+
+    const allowedMethods = policy.enabledPaymentMethods || [];
+    const normalizedMethod = String(paymentMethod || '').trim().toUpperCase();
+    if (!normalizedMethod || (allowedMethods.length > 0 && !allowedMethods.includes(normalizedMethod))) {
+      setFeedback({ type: 'danger', message: 'Please select a valid enabled payment method before submitting payment.' });
+      return;
+    }
+    if (!(cartTotal > 0)) {
+      setFeedback({ type: 'danger', message: 'Sale total must be greater than zero. Check medicine prices.' });
+      return;
+    }
+
+    const expectedUnitPrices = {};
+    const matchedItemSources = [];
+    for (const c of cart) {
+      if (c.snapshotPrice > 0) expectedUnitPrices[c.medicineId] = c.snapshotPrice;
+      if (c.source) {
+        matchedItemSources.push({
+          medicineId: c.medicineId,
+          source: c.source,
+          manualEntryName: c.manualEntryName || '',
+        });
+      }
     }
 
     setSubmitting(true);
@@ -178,15 +366,23 @@ export default function WalkInPharmacyPosPage() {
           patientId: customerType === 'PATIENT' ? selectedPatientId : null,
           walkInCustomerName: customerType === 'WALK_IN' ? walkInName.trim() : '',
           walkInCustomerPhone: customerType === 'WALK_IN' ? walkInPhone.trim() : '',
-          paymentMethod,
+          paymentMethod: normalizedMethod,
           externalTransactionRef: externalRef.trim(),
-          notes: notes.trim(),
+          notes: notes.trim() || (linkedRx ? `Prescription POS sale (${linkedRx.prescriptionNumber})` : ''),
+          prescriptionId: linkedRx?._id || null,
+          priceChangeAcknowledged: priceChangedItems.length > 0 ? priceChangeConfirmed : false,
+          ...(linkedRx && Object.keys(expectedUnitPrices).length > 0 ? { expectedUnitPrices } : {}),
+          ...(linkedRx && matchedItemSources.length > 0 ? { matchedItemSources } : {}),
           items: cart.map((c) => ({ medicineId: c.medicineId, quantity: c.quantity })),
         },
         idempotencyKey
       );
       setReceipt(res.receipt);
       setCart([]);
+      setLinkedRx(null);
+      setOosRxMedicines([]);
+      setUnmatchedRxMedicines([]);
+      setPriceChangeConfirmed(false);
       setWalkInName('');
       setWalkInPhone('');
       setExternalRef('');
@@ -271,6 +467,72 @@ export default function WalkInPharmacyPosPage() {
 
       {feedback && (
         <GlassNotification type={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />
+      )}
+
+      {linkedRx && (
+        <GlassPanel style={{ marginBottom: '0.85rem', border: '1.5px solid rgba(56, 189, 248, 0.45)' }} data-testid="pos-linked-rx-banner">
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div>
+              <strong style={{ fontSize: '0.94rem' }}>
+                Linked Option A Prescription: {linkedRx.prescriptionNumber} — {linkedRx.patientId?.fullName || 'Patient'}
+              </strong>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Prescribed by {linkedRx.prescribingDoctorName || linkedRx.doctorId?.displayName || 'OPD Doctor'} · Live stock and selling prices verified below.
+              </div>
+            </div>
+            {oosRxMedicines.length > 0 && (
+              <GlassButton
+                type="button"
+                size="sm"
+                variant="danger"
+                loading={notifyingOos}
+                data-testid="pos-notify-oos-btn"
+                onClick={async () => {
+                  setNotifyingOos(true);
+                  try {
+                    const names = oosRxMedicines.map((x) => x.medicineName);
+                    await storeService.reportManualPrescriptionOutOfStock(linkedRx._id, {
+                      unavailableMedicines: names,
+                    });
+                    setFeedback({
+                      type: 'warning',
+                      message: `OPD doctor notified: Out of stock (${names.join(', ')}).`,
+                    });
+                  } catch (err) {
+                    setFeedback({
+                      type: 'danger',
+                      message: err.response?.data?.message || 'Failed to notify OPD doctor.',
+                    });
+                  } finally {
+                    setNotifyingOos(false);
+                  }
+                }}
+              >
+                Notify OPD Doctor – Out of Stock
+              </GlassButton>
+            )}
+          </div>
+          {oosRxMedicines.length > 0 && (
+            <div style={{ marginTop: '0.55rem', padding: '0.5rem 0.7rem', borderRadius: '0.5rem', background: 'rgba(239, 68, 68, 0.14)', color: '#fca5a5', fontSize: '0.8rem' }}>
+              <strong>Unavailable / Insufficient Live Stock:</strong>{' '}
+              {oosRxMedicines.map((m) => `${m.medicineName} (needed ${m.requestedQty}, available ${m.availableQty})`).join(', ')}
+            </div>
+          )}
+          {unmatchedRxMedicines.length > 0 && (
+            <div
+              data-testid="pos-unmatched-warning"
+              style={{ marginTop: '0.55rem', padding: '0.5rem 0.7rem', borderRadius: '0.5rem', background: 'rgba(245, 158, 11, 0.14)', color: '#fde68a', fontSize: '0.8rem' }}
+            >
+              <strong>Unmatched Manual Medicine(s) — Review Needed:</strong>{' '}
+              {unmatchedRxMedicines.map((m) => `${m.medicineName}${m.reason ? ` (${m.reason})` : ''}`).join(', ')}
+            </div>
+          )}
+          {linkedRx.manualText && (
+            <pre style={{ margin: '0.55rem 0 0', padding: '0.6rem 0.75rem', borderRadius: '0.5rem', background: 'rgba(15, 23, 42, 0.45)', whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '0.8rem', lineHeight: 1.55 }}>
+              {linkedRx.manualText}
+            </pre>
+          )}
+        </GlassPanel>
       )}
 
       {tab === 'NEW_SALE' ? (
@@ -439,9 +701,26 @@ export default function WalkInPharmacyPosPage() {
                       }}
                     >
                       <div style={{ flex: '1 1 150px', minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, fontSize: '0.86rem' }}>{item.name}</div>
+                        <div style={{ fontWeight: 700, fontSize: '0.86rem', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                          <span>{item.name}</span>
+                          {item.source === 'PHARMACY_SEARCH' && (
+                            <span style={{ fontSize: '0.66rem', padding: '0.1rem 0.35rem', borderRadius: '0.35rem', background: 'rgba(16,185,129,0.16)', color: '#34d399', fontWeight: 700 }}>
+                              Doctor Search
+                            </span>
+                          )}
+                          {item.source === 'MANUAL_TEXT_MATCHED' && (
+                            <span style={{ fontSize: '0.66rem', padding: '0.1rem 0.35rem', borderRadius: '0.35rem', background: 'rgba(56,189,248,0.16)', color: '#7dd3fc', fontWeight: 700 }}>
+                              Manual Match
+                            </span>
+                          )}
+                        </div>
                         <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                           {item.sellingPrice.toFixed(2)} {currency} / {item.unit} (Max {item.maxAvailable})
+                          {item.priceChanged && (
+                            <span style={{ color: '#fbbf24', fontWeight: 700, marginLeft: '0.35rem' }}>
+                              Updated from {Number(item.snapshotPrice).toFixed(2)} {currency}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <input
@@ -498,9 +777,41 @@ export default function WalkInPharmacyPosPage() {
                 onChange={(e) => setNotes(e.target.value)}
               />
 
+              {priceChangedItems.length > 0 && (
+                <label
+                  data-testid="pos-price-change-confirm"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    fontSize: '0.8rem',
+                    padding: '0.5rem 0.65rem',
+                    borderRadius: '0.5rem',
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={priceChangeConfirmed}
+                    onChange={(e) => setPriceChangeConfirmed(e.target.checked)}
+                  />
+                  <span>
+                    Live selling price changed for {priceChangedItems.map((i) => i.name).join(', ')}. I confirm the updated price with the patient.
+                  </span>
+                </label>
+              )}
+
               <GlassButton
                 type="submit"
-                disabled={cart.length === 0 || submitting}
+                disabled={
+                  cart.length === 0 ||
+                  submitting ||
+                  !paymentMethod ||
+                  !(cartTotal > 0) ||
+                  (priceChangedItems.length > 0 && !priceChangeConfirmed)
+                }
                 loading={submitting}
                 leftIcon={<CreditCard size={16} />}
               >

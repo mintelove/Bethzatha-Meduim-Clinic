@@ -65,6 +65,7 @@ export default function ClinicSettingsPage() {
 
   const [form, setForm] = useState(null);
   const [newExamType, setNewExamType] = useState('');
+  const [newExamPrice, setNewExamPrice] = useState('500');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -73,8 +74,19 @@ export default function ClinicSettingsPage() {
     setLoading(true);
     try {
       const s = await adminService.getSettings();
+      const defaultUsFee = Number(s.ultrasoundFee ?? 500);
+      const initialServices =
+        Array.isArray(s.ultrasoundServices) && s.ultrasoundServices.length > 0
+          ? s.ultrasoundServices
+          : (s.ultrasoundExamTypes || []).map((name) => ({
+              examinationType: name,
+              price: defaultUsFee,
+              isActive: true,
+            }));
       setForm({
         ...s,
+        ultrasoundFee: defaultUsFee,
+        ultrasoundServices: initialServices,
         enabledPaymentMethodsText: (s.enabledPaymentMethods || []).join(', '),
       });
     } catch (err) {
@@ -114,6 +126,7 @@ export default function ClinicSettingsPage() {
         allowAppointments: Boolean(form.allowAppointments),
         registrationFee: Number(form.registrationFee),
         consultationFee: Number(form.consultationFee),
+        ultrasoundFee: Number(form.ultrasoundFee ?? 500),
         bedAdmissionDailyFee: Number(form.bedAdmissionDailyFee ?? 400),
         bedAdmissionLateGraceMinutes: Number(form.bedAdmissionLateGraceMinutes ?? 60),
         receptionMaxReportDays: Number(form.receptionMaxReportDays || 7),
@@ -126,9 +139,16 @@ export default function ClinicSettingsPage() {
           .split(',')
           .map((s) => s.trim().toUpperCase())
           .filter(Boolean),
-        ultrasoundExamTypes: (form.ultrasoundExamTypes || [])
-          .map((s) => s.trim())
-          .filter(Boolean),
+        ultrasoundServices: (form.ultrasoundServices || [])
+          .filter((s) => String(s?.examinationType || '').trim().length >= 2)
+          .map((s) => ({
+            examinationType: String(s.examinationType).trim(),
+            price: Math.max(0, Number(s.price ?? form.ultrasoundFee ?? 500)),
+            isActive: s.isActive !== false,
+          })),
+        ultrasoundExamTypes: (form.ultrasoundServices || [])
+          .filter((s) => s?.isActive !== false && String(s?.examinationType || '').trim().length >= 2)
+          .map((s) => String(s.examinationType).trim()),
       };
       await adminService.updateSettings(payload);
       await loadSettings();
@@ -372,7 +392,7 @@ export default function ClinicSettingsPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, fontSize: '0.9rem' }}>
                 <ScanLine size={16} style={{ color: 'var(--accent-primary)' }} />
-                <span>OPD Ultrasound Examination Types</span>
+                <span>OPD Ultrasound Examination Types &amp; Pricing</span>
               </div>
               <GlassButton
                 type="button"
@@ -384,44 +404,97 @@ export default function ClinicSettingsPage() {
                 Manage Report Templates
               </GlassButton>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-              {(form.ultrasoundExamTypes || []).map((typeName, idx) => (
-                <span
-                  key={`${typeName}-${idx}`}
-                  className="glass-sidebar__badge"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.28rem 0.6rem' }}
+            <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0 }}>
+              Add, rename, price, or activate/deactivate ultrasound services here. Only active services appear in the OPD Doctor dropdown. Historical requests and payments always retain their original charged price.
+            </p>
+            <div style={{ maxWidth: '240px' }}>
+              <GlassInput
+                label={`Default Fallback Fee (${form.currency || 'ETB'})`}
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.ultrasoundFee ?? 500}
+                onChange={(e) => setForm((p) => ({ ...p, ultrasoundFee: e.target.value }))}
+              />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }} data-testid="admin-ultrasound-services-list">
+              {(form.ultrasoundServices || []).map((svc, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'minmax(180px, 1fr) 130px auto',
+                    gap: '0.5rem',
+                    alignItems: 'center',
+                    padding: '0.45rem 0.6rem',
+                    borderRadius: '0.5rem',
+                    border: '1px solid var(--glass-border)',
+                    opacity: svc.isActive === false ? 0.62 : 1,
+                  }}
                 >
-                  <span>{typeName}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${typeName}`}
-                    onClick={() =>
+                  <GlassInput
+                    aria-label={`Ultrasound service name ${idx + 1}`}
+                    value={svc.examinationType}
+                    onChange={(e) =>
                       setForm((p) => ({
                         ...p,
-                        ultrasoundExamTypes: (p.ultrasoundExamTypes || []).filter((_, i) => i !== idx),
+                        ultrasoundServices: (p.ultrasoundServices || []).map((item, i) =>
+                          i === idx ? { ...item, examinationType: e.target.value } : item
+                        ),
                       }))
                     }
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'inherit',
-                      cursor: 'pointer',
-                      padding: 0,
-                      display: 'inline-flex',
-                    }}
-                  >
-                    <X size={12} />
-                  </button>
-                </span>
+                  />
+                  <GlassInput
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-label={`Price for ${svc.examinationType}`}
+                    value={svc.price}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        ultrasoundServices: (p.ultrasoundServices || []).map((item, i) =>
+                          i === idx ? { ...item, price: Number(e.target.value) } : item
+                        ),
+                      }))
+                    }
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Active status for ${svc.examinationType}`}
+                      checked={svc.isActive !== false}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          ultrasoundServices: (p.ultrasoundServices || []).map((item, i) =>
+                            i === idx ? { ...item, isActive: e.target.checked } : item
+                          ),
+                        }))
+                      }
+                    />
+                    {svc.isActive !== false ? 'Active' : 'Inactive'}
+                  </label>
+                </div>
               ))}
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap' }}>
-              <div style={{ flex: '1 1 240px', maxWidth: '340px' }}>
+              <div style={{ flex: '1 1 220px', maxWidth: '300px' }}>
                 <GlassInput
-                  label="Add Ultrasound Examination Type"
+                  label="Add New Ultrasound Examination Type"
                   placeholder="e.g. Doppler Carotid Ultrasound"
                   value={newExamType}
                   onChange={(e) => setNewExamType(e.target.value)}
+                />
+              </div>
+              <div style={{ width: '140px' }}>
+                <GlassInput
+                  label={`Price (${form.currency || 'ETB'})`}
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={newExamPrice}
+                  onChange={(e) => setNewExamPrice(e.target.value)}
                 />
               </div>
               <GlassButton
@@ -432,12 +505,20 @@ export default function ClinicSettingsPage() {
                 onClick={() => {
                   const val = newExamType.trim();
                   if (!val) return;
-                  setForm((p) => ({
-                    ...p,
-                    ultrasoundExamTypes: (p.ultrasoundExamTypes || []).includes(val)
-                      ? p.ultrasoundExamTypes
-                      : [...(p.ultrasoundExamTypes || []), val],
-                  }));
+                  const priceNum = Math.max(0, Number(newExamPrice ?? form.ultrasoundFee ?? 500));
+                  setForm((p) => {
+                    const exists = (p.ultrasoundServices || []).some(
+                      (s) => String(s.examinationType || '').toLowerCase() === val.toLowerCase()
+                    );
+                    if (exists) return p;
+                    return {
+                      ...p,
+                      ultrasoundServices: [
+                        ...(p.ultrasoundServices || []),
+                        { examinationType: val, price: priceNum, isActive: true },
+                      ],
+                    };
+                  });
                   setNewExamType('');
                 }}
               >

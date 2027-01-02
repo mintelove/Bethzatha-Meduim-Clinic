@@ -34,10 +34,11 @@ import Payment from '../models/Payment.js';
 import Receipt from '../models/Receipt.js';
 import Patient from '../models/Patient.js';
 import PatientVisit from '../models/PatientVisit.js';
+import PatientTransferEvent from '../models/PatientTransferEvent.js';
 import Notification from '../models/Notification.js';
 import { getOrCreateGlobalSettings } from '../models/Setting.js';
 import { getNextSequence } from '../models/Counter.js';
-import { ROLES, VISIT_STATUSES } from '../config/constants.js';
+import { ROLES, VISIT_STATUSES, QUEUE_STATUSES } from '../config/constants.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAuditLog } from './audit.service.js';
 import { markLinkedAppointmentsCompleted } from './appointment.service.js';
@@ -715,13 +716,20 @@ export const listStoreMedicines = async ({
     const isAdminViewer = [ROLES.SYSTEM_ADMIN, ROLES.DEVELOPER].includes(viewerRole);
     const { purchasePrice: rawPurchasePrice, ...medWithoutCost } = m;
     const medBase = isAdminViewer ? m : medWithoutCost;
+    const hasPurchasePrice =
+      rawPurchasePrice !== null &&
+      rawPurchasePrice !== undefined &&
+      Number.isFinite(Number(rawPurchasePrice));
 
     return {
       ...medBase,
       ...(isAdminViewer
         ? {
-            purchasePrice: roundMoney(rawPurchasePrice || 0),
-            profitPerUnit: roundMoney((m.sellingPrice || 0) - (rawPurchasePrice || 0)),
+            purchasePrice: hasPurchasePrice ? roundMoney(rawPurchasePrice) : null,
+            hasPurchasePrice,
+            profitPerUnit: hasPurchasePrice
+              ? roundMoney((m.sellingPrice || 0) - Number(rawPurchasePrice))
+              : null,
           }
         : {}),
       availableQuantity: stat.availableQuantity,
@@ -821,7 +829,11 @@ export const createStoreMedicine = async (payload, actor, reqMeta = {}) => {
   }
 
   const resolvedPurchasePrice =
-    payload.purchasePrice !== undefined ? roundMoney(payload.purchasePrice) : 200;
+    payload.purchasePrice !== undefined &&
+    payload.purchasePrice !== null &&
+    payload.purchasePrice !== ''
+      ? roundMoney(payload.purchasePrice)
+      : null;
   const resolvedSellingPrice =
     payload.sellingPrice !== undefined ? roundMoney(payload.sellingPrice) : 300;
   const displayMedName = (payload.medicineName || payload.genericName).trim();
@@ -936,7 +948,10 @@ export const updateStoreMedicine = async (medicineId, payload, actor, reqMeta = 
     med.sellingPrice = roundMoney(payload.sellingPrice);
   }
   if (payload.purchasePrice !== undefined) {
-    med.purchasePrice = roundMoney(payload.purchasePrice);
+    med.purchasePrice =
+      payload.purchasePrice === null || payload.purchasePrice === ''
+        ? null
+        : roundMoney(payload.purchasePrice);
   }
 
   await med.save();
@@ -1132,6 +1147,12 @@ export const createPurchase = async (payload, actor, reqMeta = {}) => {
           );
         }
 
+        const resolvedItemCost =
+          item.purchaseCost !== undefined &&
+          item.purchaseCost !== null &&
+          item.purchaseCost !== ''
+            ? roundMoney(item.purchaseCost)
+            : null;
         const [batch] = await InventoryBatch.create(
           [
             {
@@ -1141,7 +1162,7 @@ export const createPurchase = async (payload, actor, reqMeta = {}) => {
               expiryDate,
               initialQuantity: item.quantity,
               remainingQuantity: item.quantity,
-              unitCost: roundMoney(item.purchaseCost),
+              unitCost: resolvedItemCost,
               sellingPrice: roundMoney(item.sellingPrice),
               supplierId: supplier._id,
               purchaseId,
@@ -1166,7 +1187,8 @@ export const createPurchase = async (payload, actor, reqMeta = {}) => {
             previousQuantity: 0,
             quantityChange: item.quantity,
             newQuantity: item.quantity,
-            unitCostSnapshot: roundMoney(item.purchaseCost),
+            unitCostSnapshot: resolvedItemCost,
+            costDataStatus: resolvedItemCost !== null ? 'RECORDED' : 'MISSING',
             sellingPriceSnapshot: roundMoney(item.sellingPrice),
             referenceType: 'Purchase',
             referenceId: purchaseId.toString(),
@@ -1178,15 +1200,18 @@ export const createPurchase = async (payload, actor, reqMeta = {}) => {
           session
         );
 
-        const lineTotalCost = roundMoney(item.quantity * item.purchaseCost);
-        totalCost = roundMoney(totalCost + lineTotalCost);
+        const lineTotalCost =
+          resolvedItemCost !== null ? roundMoney(item.quantity * resolvedItemCost) : null;
+        if (lineTotalCost !== null) {
+          totalCost = roundMoney(totalCost + lineTotalCost);
+        }
         builtItems.push({
           medicineId: med._id,
           medicineNameSnapshot: `${med.genericName}${med.strength ? ` ${med.strength}` : ''}`,
           batchId: batch._id,
           batchNumber: batch.batchNumber,
           quantity: item.quantity,
-          purchaseCost: roundMoney(item.purchaseCost),
+          purchaseCost: resolvedItemCost,
           sellingPrice: roundMoney(item.sellingPrice),
           lineTotalCost,
           manufactureDate,
@@ -1816,7 +1841,12 @@ export const addDirectStockBatch = async (payload, actor, reqMeta = {}) => {
           medicineId: String(med._id),
           batchNumber: payload.batchNumber.trim(),
           quantity: payload.quantity,
-          purchaseCost: payload.purchaseCost ?? med.purchasePrice ?? 0,
+          purchaseCost:
+            payload.purchaseCost !== undefined
+              ? payload.purchaseCost
+              : med.purchasePrice !== undefined
+                ? med.purchasePrice
+                : null,
           sellingPrice: payload.sellingPrice ?? med.sellingPrice,
           manufactureDate: payload.manufactureDate || null,
           expiryDate: payload.expiryDate,
@@ -2204,11 +2234,19 @@ export const getPrescriptionForDispensing = async (prescriptionId) => {
   const medIds = [
     ...new Set(items.filter((i) => i.medicineId).map((i) => i.medicineId._id.toString())),
   ];
+  const selectedList = Array.isArray(rx.selectedMedicines) ? rx.selectedMedicines : [];
+  const selectedMedIds = selectedList.map((s) => s.medicineId).filter(Boolean).map((id) => id.toString());
+  const allMedIds = [...new Set([...medIds, ...selectedMedIds])];
   const now = new Date();
-  const [allBatches, latestPayment, latestReceipt] = await Promise.all([
-    medIds.length
-      ? InventoryBatch.find({ medicineId: { $in: medIds }, remainingQuantity: { $gt: 0 } })
+  const [allBatches, liveSelectedMeds, latestPayment, latestReceipt] = await Promise.all([
+    allMedIds.length
+      ? InventoryBatch.find({ medicineId: { $in: allMedIds }, remainingQuantity: { $gt: 0 } })
           .sort({ expiryDate: 1, receivedAt: 1 })
+          .lean()
+      : Promise.resolve([]),
+    selectedMedIds.length
+      ? Medicine.find({ _id: { $in: selectedMedIds } })
+          .select('sku medicineName genericName strength sellingPrice unit isActive')
           .lean()
       : Promise.resolve([]),
     rx.invoiceId?._id
@@ -2221,6 +2259,37 @@ export const getPrescriptionForDispensing = async (prescriptionId) => {
       ? Receipt.findOne({ invoiceId: rx.invoiceId._id }).sort({ issuedAt: -1 }).lean()
       : Promise.resolve(null),
   ]);
+
+  const liveSelectedMedMap = new Map(liveSelectedMeds.map((m) => [m._id.toString(), m]));
+  const enrichedSelectedMedicines = selectedList.map((s) => {
+    const medDoc = s.medicineId ? liveSelectedMedMap.get(String(s.medicineId)) : null;
+    const medBatches = s.medicineId
+      ? allBatches.filter(
+          (b) =>
+            b.medicineId.toString() === String(s.medicineId) &&
+            b.status === 'ACTIVE' &&
+            b.isVerified !== false &&
+            new Date(b.expiryDate) > now
+        )
+      : [];
+    const liveAvailableQty = medBatches.reduce((sum, b) => sum + Number(b.remainingQuantity || 0), 0);
+    const liveSellingPrice = medDoc ? roundMoney(medDoc.sellingPrice || 0) : 0;
+    const doctorPrice = roundMoney(s.sellingPriceAtCheck || 0);
+    const doctorQty = Number(s.availableQtyAtCheck || 0);
+    const reqQty = Math.max(1, Number(s.requestedQty || 1));
+    return {
+      ...s,
+      source: s.source || 'PHARMACY_SEARCH',
+      liveMedicineName: medDoc ? medDoc.medicineName || medDoc.genericName : s.medicineName,
+      liveSellingPrice,
+      liveAvailableQty,
+      isActive: medDoc ? medDoc.isActive !== false : false,
+      priceChanged: Boolean(medDoc && liveSellingPrice !== doctorPrice),
+      stockChanged: liveAvailableQty !== doctorQty,
+      isOutOfStock: !medDoc || medDoc.isActive === false || liveAvailableQty < reqQty,
+      lineTotalLive: roundMoney(liveSellingPrice * reqQty),
+    };
+  });
 
   const enrichedItems = items.map((it) => {
     const medBatches = it.medicineId
@@ -2255,6 +2324,13 @@ export const getPrescriptionForDispensing = async (prescriptionId) => {
     receipt: latestReceipt,
     totalAmount: roundMoney(rx.invoiceId?.totalAmount ?? computedTotal),
     items: enrichedItems,
+    selectedMedicines: enrichedSelectedMedicines,
+    selectedMedicinesLiveTotal: roundMoney(
+      enrichedSelectedMedicines.reduce((sum, s) => sum + Number(s.lineTotalLive || 0), 0)
+    ),
+    hasPriceChange: enrichedSelectedMedicines.some((s) => s.priceChanged),
+    hasStockChange: enrichedSelectedMedicines.some((s) => s.stockChanged),
+    hasSelectedOutOfStock: enrichedSelectedMedicines.some((s) => s.isOutOfStock),
   };
 };
 
@@ -2855,9 +2931,20 @@ export const dispensePrescription = async (
         .every((i) => i.dispensedQuantity >= i.quantity);
 
       rx.dispenseStatus = allStockDone ? 'DISPENSED' : 'PARTIALLY_DISPENSED';
+      rx.workflowStatus = allStockDone ? 'DISPENSED' : 'PAID';
       rx.dispensedBy = actor._id;
       rx.dispensedAt = now;
       rx.dispenseIdempotencyKeys.push(idempotencyKey);
+      if (!Array.isArray(rx.history)) rx.history = [];
+      rx.history.push({
+        action: allStockDone ? 'DISPENSED' : 'PARTIALLY_DISPENSED',
+        status: rx.workflowStatus,
+        actorId: actor._id,
+        actorName: actor.displayName || actor.username || 'Reception',
+        actorRole: actor.role || '',
+        timestamp: now,
+        note: payload?.notes || `Medicines ${rx.dispenseStatus.toLowerCase()} by Reception/Pharmacy.`,
+      });
       await rx.save({ session });
 
       const otherPendingClinicRx = await Prescription.countDocuments({
@@ -3641,18 +3728,23 @@ const computeBatchProfitRows = async ({
     const qty = Math.abs(Number(tx.quantityChange || 0));
     if (qty <= 0) continue;
 
-    // Crucial: immutable transaction purchase cost snapshot FIRST (never retroactively changed by current prices)
-    const batchUnitCost = roundMoney(
-      tx.unitCostSnapshot !== null && tx.unitCostSnapshot !== undefined
-        ? tx.unitCostSnapshot
-        : tx.batchId?.unitCost ?? 0
-    );
+    // Crucial: immutable transaction purchase cost snapshot FIRST (never retroactively changed by current prices, never assume null is 0)
+    const rawCostSnapshot =
+      tx.costDataStatus === 'MISSING'
+        ? null
+        : tx.unitCostSnapshot !== null && tx.unitCostSnapshot !== undefined
+          ? tx.unitCostSnapshot
+          : tx.batchId?.unitCost !== null && tx.batchId?.unitCost !== undefined
+            ? tx.batchId.unitCost
+            : null;
+    const hasCostData = rawCostSnapshot !== null && Number.isFinite(Number(rawCostSnapshot));
+    const batchUnitCost = hasCostData ? roundMoney(rawCostSnapshot) : null;
     const unitSellingPrice = roundMoney(tx.sellingPriceSnapshot ?? tx.batchId?.sellingPrice ?? med.sellingPrice ?? 0);
 
     const grossSelling = roundMoney(qty * unitSellingPrice);
     const netSellingRevenue = roundMoney(grossSelling * netRevenueFactor);
-    const cogs = roundMoney(qty * batchUnitCost);
-    const grossProfit = roundMoney(netSellingRevenue - cogs);
+    const cogs = hasCostData ? roundMoney(qty * batchUnitCost) : null;
+    const grossProfit = hasCostData ? roundMoney(netSellingRevenue - cogs) : null;
 
     validLines.push({
       transactionId: tx._id,
@@ -3676,6 +3768,7 @@ const computeBatchProfitRows = async ({
       cogs,
       sellingRevenue: netSellingRevenue,
       grossProfit,
+      hasCostData,
       prescriptionNumber: rx?.prescriptionNumber || (isWalkIn ? `WALK-IN · ${invoiceNumber}` : tx.referenceNumber || ''),
       invoiceNumber,
       patientName:
@@ -3703,8 +3796,15 @@ export const getPharmacyProfitAnalytics = async (query = {}) => {
   let totalCostOfGoodsSold = 0;
   let totalGrossProfit = 0;
   let totalUnitsSold = 0;
+  let missingCostCount = 0;
+  let missingCostRevenue = 0;
 
   for (const line of validLines) {
+    if (!line.hasCostData) {
+      missingCostCount += 1;
+      missingCostRevenue = roundMoney(missingCostRevenue + line.sellingRevenue);
+      continue;
+    }
     totalSalesRevenue = roundMoney(totalSalesRevenue + line.sellingRevenue);
     totalCostOfGoodsSold = roundMoney(totalCostOfGoodsSold + line.cogs);
     totalGrossProfit = roundMoney(totalGrossProfit + line.grossProfit);
@@ -3824,10 +3924,15 @@ export const getPharmacyProfitAnalytics = async (query = {}) => {
     .populate('medicineId', 'sellingPrice purchasePrice')
     .lean();
   let potentialOnHandGrossProfit = 0;
+  let uncostedOnHandUnits = 0;
   for (const b of onHandBatches) {
     const sp = b.sellingPrice ?? b.medicineId?.sellingPrice ?? 0;
-    const cp = b.unitCost ?? b.medicineId?.purchasePrice ?? 0;
-    potentialOnHandGrossProfit = roundMoney(potentialOnHandGrossProfit + b.remainingQuantity * (sp - cp));
+    const rawCp = b.unitCost ?? b.medicineId?.purchasePrice;
+    if (rawCp === null || rawCp === undefined || !Number.isFinite(Number(rawCp))) {
+      uncostedOnHandUnits += b.remainingQuantity;
+      continue;
+    }
+    potentialOnHandGrossProfit = roundMoney(potentialOnHandGrossProfit + b.remainingQuantity * (sp - Number(rawCp)));
   }
 
   return {
@@ -3844,6 +3949,9 @@ export const getPharmacyProfitAnalytics = async (query = {}) => {
       grossMarginPercent: totalSalesRevenue > 0 ? roundMoney((totalGrossProfit / totalSalesRevenue) * 100) : 0,
       totalUnitsSold,
       completedDispensingCount: validLines.length,
+      missingCostCount,
+      missingCostRevenue,
+      uncostedOnHandUnits,
       distinctMedicinesSold: medicineRows.length,
       bestPerformingMedicine,
       lowestPerformingMedicine,
@@ -3911,7 +4019,10 @@ export const getMedicineProfitDetails = async (medicineId, query = {}) => {
     },
     medicine: {
       ...med,
-      profitPerUnit: roundMoney((med.sellingPrice || 0) - (med.purchasePrice || 0)),
+      profitPerUnit:
+        med.purchasePrice !== null && med.purchasePrice !== undefined
+          ? roundMoney((med.sellingPrice || 0) - Number(med.purchasePrice))
+          : null,
       currency: settings.currency,
     },
     totals: {
@@ -3969,8 +4080,15 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
   }
 
   const settings = await getOrCreateGlobalSettings();
-  const method = String(payload.paymentMethod || 'CASH').trim().toUpperCase();
-  const allowedMethods = settings.paymentMethods || ['CASH'];
+  const method = String(payload.paymentMethod || '').trim().toUpperCase();
+  if (!method) {
+    throw new ApiError(
+      400,
+      'PAYMENT_METHOD_REQUIRED',
+      'Payment method is required. Please select a valid payment method before completing the sale.'
+    );
+  }
+  const allowedMethods = settings.enabledPaymentMethods || ['CASH'];
   if (!allowedMethods.includes(method)) {
     throw new ApiError(
       400,
@@ -4029,6 +4147,40 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
       }
 
       const subtotalAmount = roundMoney(lineDetails.reduce((s, d) => s + d.lineTotal, 0));
+      if (!(subtotalAmount > 0)) {
+        throw new ApiError(
+          400,
+          'INVALID_SALE_AMOUNT',
+          'Sale total must be greater than zero. Verify that selected medicines have valid selling prices.'
+        );
+      }
+
+      // Guard against stale prices when coming from Option A prescription matching / POS handoff
+      if (payload.expectedUnitPrices && typeof payload.expectedUnitPrices === 'object') {
+        const priceChanges = [];
+        for (const d of lineDetails) {
+          const idKey = d.medicine._id.toString();
+          if (Object.prototype.hasOwnProperty.call(payload.expectedUnitPrices, idKey)) {
+            const expected = roundMoney(payload.expectedUnitPrices[idKey]);
+            if (expected !== d.unitPrice) {
+              priceChanges.push({
+                medicineId: idKey,
+                medicineName: d.medicine.medicineName || d.medicine.genericName,
+                previousPrice: expected,
+                currentPrice: d.unitPrice,
+              });
+            }
+          }
+        }
+        if (priceChanges.length > 0 && !payload.priceChangeAcknowledged) {
+          throw new ApiError(
+            409,
+            'PRICE_CHANGED_CONFIRMATION_REQUIRED',
+            `Selling price changed for ${priceChanges.map((p) => `${p.medicineName}: ${p.previousPrice.toFixed(2)} -> ${p.currentPrice.toFixed(2)} ${settings.currency}`).join(', ')}. Please review and confirm the updated price before checkout.`,
+            priceChanges
+          );
+        }
+      }
       const [invSeq, paySeq, rcpSeq] = await Promise.all([
         getNextSequence(`invoice:${dateBucket}`, session),
         getNextSequence(`payment:${dateBucket}`, session),
@@ -4242,6 +4394,144 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
         }
       }
 
+      // If this POS checkout fulfills an Option A Manual Digital Prescription, link it atomically
+      let linkedPrescriptionId = null;
+      let linkedVisitId = null;
+      let nextVisitStatusForEvent = null;
+      if (payload.prescriptionId) {
+        const linkedRx = await Prescription.findById(payload.prescriptionId).session(session);
+        if (!linkedRx) {
+          throw new ApiError(404, 'PRESCRIPTION_NOT_FOUND', 'Linked prescription not found.');
+        }
+        if (linkedRx.isExternalPatientCopy || linkedRx.isPaperPrescription || linkedRx.prescriptionMethod === 'EXTERNAL_MANUAL') {
+          throw new ApiError(409, 'EXTERNAL_RX_NOT_POS_ELIGIBLE', 'Paper / external prescriptions cannot be processed as a Pharmacy POS sale.');
+        }
+        if (linkedRx.linkedPosSaleInvoiceId || linkedRx.dispenseStatus === 'DISPENSED') {
+          throw new ApiError(409, 'PRESCRIPTION_ALREADY_SOLD', 'This prescription has already been paid and dispensed via Pharmacy POS.');
+        }
+        linkedRx.invoiceId = invoice._id;
+        linkedRx.linkedPosSaleInvoiceId = invoice._id;
+        linkedRx.linkedPosSaleInvoiceNumber = invoiceNumber;
+        linkedRx.linkedPosReceiptNumber = receiptNumber;
+        linkedRx.paymentStatus = 'PAID';
+        linkedRx.dispenseStatus = 'DISPENSED';
+        linkedRx.workflowStatus = 'DISPENSED';
+        linkedRx.dispensedBy = actor._id;
+        linkedRx.dispensedAt = now;
+        if (!Array.isArray(linkedRx.history)) linkedRx.history = [];
+        linkedRx.history.push({
+          action: 'POS_PAYMENT_COMPLETED',
+          status: 'DISPENSED',
+          actorId: actor._id,
+          actorName: actor.displayName || actor.username || 'Reception POS',
+          actorRole: actor.role || '',
+          timestamp: now,
+          note: `Paid ${subtotalAmount.toFixed(2)} ${settings.currency} via Pharmacy POS (${method}, Invoice ${invoiceNumber}, Receipt ${receiptNumber}). Stock deducted via FEFO.${payload.priceChangeAcknowledged ? ' Updated live price confirmed by Reception.' : ''}`,
+          meta: {
+            invoiceId: invoice._id.toString(),
+            invoiceNumber,
+            receiptNumber,
+            paymentNumber,
+            amount: subtotalAmount,
+            paymentMethod: method,
+            matchedItemSources: Array.isArray(payload.matchedItemSources) ? payload.matchedItemSources : [],
+            priceChangeAcknowledged: Boolean(payload.priceChangeAcknowledged),
+            dispensedBatches,
+          },
+        });
+        await linkedRx.save({ session });
+        linkedPrescriptionId = linkedRx._id.toString();
+        linkedVisitId = linkedRx.visitId ? linkedRx.visitId.toString() : null;
+
+        // Transition PatientVisit out of the active queue (no duplicate transitions, never auto-discharge!)
+        if (linkedRx.visitId) {
+          const visitDoc = await PatientVisit.findById(linkedRx.visitId).session(session);
+          if (
+            visitDoc &&
+            ![
+              VISIT_STATUSES.CANCELLED,
+              VISIT_STATUSES.EXPIRED,
+              VISIT_STATUSES.ADMITTED,
+              VISIT_STATUSES.ADMISSION_PAYMENT_PENDING,
+            ].includes(visitDoc.status)
+          ) {
+            const otherPendingClinicRx = await Prescription.countDocuments({
+              visitId: linkedRx.visitId,
+              _id: { $ne: linkedRx._id },
+              prescriptionStatus: { $ne: 'DRAFT' },
+              prescriptionMethod: { $ne: 'EXTERNAL_MANUAL' },
+              paymentStatus: { $ne: 'EXTERNAL_PHARMACY' },
+              dispenseStatus: { $in: ['PENDING', 'PARTIALLY_DISPENSED'] },
+            }).session(session);
+
+            const targetStatus =
+              otherPendingClinicRx === 0
+                ? VISIT_STATUSES.COMPLETED
+                : VISIT_STATUSES.DISPENSING;
+            nextVisitStatusForEvent = targetStatus;
+
+            const statusChanged = visitDoc.status !== targetStatus;
+            if (statusChanged || visitDoc.queueStatus !== QUEUE_STATUSES.COMPLETED) {
+              visitDoc.status = targetStatus;
+              visitDoc.queueStatus = QUEUE_STATUSES.COMPLETED;
+              if (targetStatus === VISIT_STATUSES.COMPLETED && !visitDoc.completedAt) {
+                visitDoc.completedAt = now;
+              }
+              if (statusChanged) {
+                visitDoc.statusHistory.push({
+                  status: targetStatus,
+                  changedBy: actor._id,
+                  changedAt: now,
+                  note:
+                    targetStatus === VISIT_STATUSES.COMPLETED
+                      ? `Option A prescription paid & dispensed via Pharmacy POS (${invoiceNumber}) — moved out of active queue.`
+                      : `Option A prescription paid & dispensed via Pharmacy POS (${invoiceNumber}); additional clinic prescription(s) still pending dispensing.`,
+                });
+              }
+              await visitDoc.save({ session });
+            }
+          }
+        }
+
+        // Acknowledge & close Reception Overview request card atomically
+        await PatientTransferEvent.updateMany(
+          {
+            toRole: ROLES.RECEPTIONIST,
+            $or: [
+              { entityType: 'Prescription', entityId: linkedRx._id.toString() },
+              { 'metadata.prescriptionId': linkedRx._id.toString() },
+              { entityType: 'Invoice', entityId: invoice._id.toString() },
+              { 'metadata.invoiceId': invoice._id.toString() },
+            ],
+          },
+          {
+            $set: {
+              isNewArrival: false,
+              workflowStatus: 'PAID',
+              acknowledgedAt: now,
+              acknowledgedBy: actor._id,
+              'metadata.requiresPayment': false,
+              'metadata.paidAt': now.toISOString(),
+              'metadata.invoiceId': invoice._id.toString(),
+            },
+          },
+          { session }
+        );
+
+        await Notification.updateMany(
+          {
+            recipientRole: ROLES.RECEPTIONIST,
+            isRead: false,
+            $or: [
+              { entityType: 'Prescription', entityId: linkedRx._id.toString() },
+              { 'metadata.prescriptionId': linkedRx._id.toString() },
+            ],
+          },
+          { $set: { isRead: true, readAt: now } },
+          { session }
+        );
+      }
+
       await recordAuditLog({
         actor,
         action: 'WALK_IN_PHARMACY_SALE_COMPLETED',
@@ -4251,6 +4541,7 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
           invoiceNumber,
           paymentNumber,
           receiptNumber,
+          prescriptionId: payload.prescriptionId || null,
           customerType: invoice.customerType,
           customerName,
           totalAmount: subtotalAmount,
@@ -4264,6 +4555,9 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
         payment: payment.toObject(),
         receipt: receipt.toObject(),
         dispensedBatches,
+        linkedPrescriptionId,
+        linkedVisitId,
+        nextVisitStatus: nextVisitStatusForEvent,
         idempotentReplay: false,
       };
     });
@@ -4274,9 +4568,37 @@ export const createWalkInPharmacySale = async (payload, idempotencyKey, actor, r
   emitEvent('stock:updated', { action: 'WALK_IN_SALE', invoiceId: output.invoice._id.toString() });
   emitEvent('payment:confirmed', {
     invoiceId: output.invoice._id.toString(),
+    visitId: output.linkedVisitId || null,
+    prescriptionId: output.linkedPrescriptionId || null,
     status: 'PAID',
     category: 'PHARMACY_WALK_IN',
   });
+  if (output.linkedPrescriptionId) {
+    emitEvent('pharmacy:prescription_paid', {
+      prescriptionId: output.linkedPrescriptionId,
+      visitId: output.linkedVisitId,
+      invoiceId: output.invoice._id.toString(),
+      paymentMethod: method,
+    });
+    emitEvent('pharmacy:prescription_dispensed', {
+      prescriptionId: output.linkedPrescriptionId,
+      visitId: output.linkedVisitId,
+      invoiceId: output.invoice._id.toString(),
+      dispenseStatus: 'DISPENSED',
+    });
+    emitEvent('queue:updated', {
+      action: 'PHARMACY_POS_PAYMENT_CONFIRMED',
+      visitId: output.linkedVisitId,
+      prescriptionId: output.linkedPrescriptionId,
+      invoiceId: output.invoice._id.toString(),
+      visitStatus: output.nextVisitStatus,
+    });
+    emitEvent('transfer:acknowledged', {
+      visitId: output.linkedVisitId,
+      toRole: ROLES.RECEPTIONIST,
+      toDepartment: 'RECEPTION',
+    });
+  }
 
   return output;
 };

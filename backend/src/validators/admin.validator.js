@@ -90,6 +90,7 @@ export const updateSettingsSchema = z.object({
   registrationFee: z.coerce.number().min(0).max(1000000).optional(),
   receptionMaxReportDays: z.coerce.number().int().min(1).max(3650).optional(),
   consultationFee: z.coerce.number().min(0).optional(),
+  ultrasoundFee: z.coerce.number().min(0).max(1000000).optional(),
   bedAdmissionDailyFee: z.coerce.number().min(0).max(1000000).optional(),
   bedAdmissionLateGraceMinutes: z.coerce.number().int().min(0).max(720).optional(),
   allowPartialPayments: z.boolean().optional(),
@@ -102,6 +103,17 @@ export const updateSettingsSchema = z.object({
     .array(z.string().trim().min(2).max(120))
     .min(1)
     .max(40)
+    .optional(),
+  ultrasoundServices: z
+    .array(
+      z.object({
+        examinationType: z.string().trim().min(2).max(160),
+        price: z.coerce.number().min(0).max(1000000),
+        isActive: z.boolean().optional().default(true),
+      })
+    )
+    .min(1)
+    .max(60)
     .optional(),
 });
 

@@ -27,7 +27,7 @@ import Notification from '../models/Notification.js';
 import PatientTransferEvent from '../models/PatientTransferEvent.js';
 import { getOrCreateGlobalSettings } from '../models/Setting.js';
 import { getNextSequence } from '../models/Counter.js';
-import { VISIT_STATUSES, ROLES, ADMISSION_STATUSES, ADMISSION_PAYMENT_STATUSES } from '../config/constants.js';
+import { VISIT_STATUSES, QUEUE_STATUSES, ROLES, ADMISSION_STATUSES, ADMISSION_PAYMENT_STATUSES } from '../config/constants.js';
 import { ApiError } from '../utils/ApiError.js';
 import {
   resolveDateIntervals,
@@ -341,10 +341,19 @@ export const getReceptionDashboardSummary = async (query = {}, actor = null) => 
         return { ...it, unitPrice, lineTotal };
       });
     const computedTotal = roundMoney(items.reduce((sum, it) => sum + it.lineTotal, 0));
+    const selectedEstimate =
+      items.length === 0 && Array.isArray(rx.selectedMedicines) && rx.selectedMedicines.length > 0
+        ? roundMoney(
+            rx.selectedMedicines.reduce(
+              (sum, sm) => sum + Number(sm.sellingPriceAtCheck || 0) * Number(sm.requestedQty || 1),
+              0
+            )
+          )
+        : 0;
     return {
       ...rx,
       items,
-      totalAmount: roundMoney(rx.invoiceId?.totalAmount ?? computedTotal),
+      totalAmount: roundMoney(rx.invoiceId?.totalAmount ?? (computedTotal > 0 ? computedTotal : selectedEstimate)),
     };
   };
   const prescriptionsAwaitingPayment = pendingRxList.map(enrichRxCard);
@@ -1029,27 +1038,48 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
           const rx = await Prescription.findOne({ invoiceId: invoice._id }).session(session);
           if (rx) {
             rx.paymentStatus = 'PAID';
+            rx.workflowStatus = 'PAID';
+            if (!Array.isArray(rx.history)) rx.history = [];
+            rx.history.push({
+              action: 'PAYMENT_CONFIRMED',
+              status: 'PAID',
+              actorId: actor?._id || null,
+              actorName: actor?.displayName || actor?.username || 'Cashier',
+              actorRole: actor?.role || '',
+              timestamp: now,
+              note: `Pharmacy invoice ${invoice.invoiceNumber} paid in full.`,
+              meta: { invoiceId: invoice._id.toString(), invoiceNumber: invoice.invoiceNumber },
+            });
             await rx.save({ session });
             await PrescriptionItem.updateMany(
               { prescriptionId: rx._id, itemStatus: 'PENDING_PAYMENT' },
               { $set: { itemStatus: 'READY_TO_DISPENSE' } },
               { session }
             );
-            await PatientVisit.findByIdAndUpdate(
-              invoice.visitId,
-              {
-                $set: { status: VISIT_STATUSES.PHARMACY_PAYMENT_CONFIRMED },
-                $push: {
-                  statusHistory: {
-                    status: VISIT_STATUSES.PHARMACY_PAYMENT_CONFIRMED,
-                    changedBy: actor._id,
-                    changedAt: now,
-                    note: `Pharmacy payment confirmed (${paymentNumber})`,
-                  },
-                },
-              },
-              { session }
-            );
+            const visitDoc = await PatientVisit.findById(invoice.visitId).session(session);
+            if (
+              visitDoc &&
+              ![
+                VISIT_STATUSES.PHARMACY_PAYMENT_CONFIRMED,
+                VISIT_STATUSES.DISPENSING,
+                VISIT_STATUSES.COMPLETED,
+                VISIT_STATUSES.CANCELLED,
+                VISIT_STATUSES.EXPIRED,
+              ].includes(visitDoc.status)
+            ) {
+              visitDoc.status = VISIT_STATUSES.PHARMACY_PAYMENT_CONFIRMED;
+              visitDoc.queueStatus = QUEUE_STATUSES.COMPLETED;
+              visitDoc.statusHistory.push({
+                status: VISIT_STATUSES.PHARMACY_PAYMENT_CONFIRMED,
+                changedBy: actor._id,
+                changedAt: now,
+                note: `Pharmacy payment confirmed (${paymentNumber}) — moved from active queue to dispensing.`,
+              });
+              await visitDoc.save({ session });
+            } else if (visitDoc && visitDoc.queueStatus !== QUEUE_STATUSES.COMPLETED && [VISIT_STATUSES.PHARMACY_PAYMENT_CONFIRMED, VISIT_STATUSES.DISPENSING, VISIT_STATUSES.COMPLETED].includes(visitDoc.status)) {
+              visitDoc.queueStatus = QUEUE_STATUSES.COMPLETED;
+              await visitDoc.save({ session });
+            }
           }
         } else if (invoice.invoiceCategory === 'ULTRASOUND') {
           const usReq = await UltrasoundRequest.findOne({ invoiceId: invoice._id }).session(session);
@@ -1137,6 +1167,16 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
         .lean();
       if (paidUs?._id) {
         matchTransferOr.push({ entityType: 'UltrasoundRequest', entityId: String(paidUs._id) });
+      }
+    } else if (result.invoice.invoiceCategory === 'PHARMACY') {
+      const paidRx = await Prescription.findOne({ invoiceId: result.invoice._id })
+        .select('_id')
+        .lean();
+      if (paidRx?._id) {
+        matchTransferOr.push(
+          { entityType: 'Prescription', entityId: String(paidRx._id) },
+          { 'metadata.prescriptionId': String(paidRx._id) }
+        );
       }
     } else if (result.invoice.invoiceCategory === 'BED_ADMISSION') {
       const paidAdm = await Admission.findOne({ invoiceId: result.invoice._id })
@@ -1364,6 +1404,23 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
         rooms.push(`role:${ROLES.OPD_DOCTOR}`);
       }
       emitToRooms(rooms, 'payment:confirmed', paymentEventPayload);
+      if (category === 'PHARMACY') {
+        emitToRooms(rooms, 'queue:updated', {
+          action: 'PHARMACY_PAYMENT_CONFIRMED',
+          visitId: paymentEventPayload.visitId,
+          invoiceId: paymentEventPayload.invoiceId,
+        });
+        emitToRooms(rooms, 'pharmacy:prescription_paid', {
+          visitId: paymentEventPayload.visitId,
+          invoiceId: paymentEventPayload.invoiceId,
+          paymentNumber: paymentEventPayload.paymentNumber,
+        });
+        emitToRooms(rooms, 'transfer:acknowledged', {
+          visitId: paymentEventPayload.visitId,
+          toRole: ROLES.RECEPTIONIST,
+          toDepartment: 'RECEPTION',
+        });
+      }
     }
   }
 
@@ -1589,6 +1646,11 @@ export const confirmPayment = async (payload, idempotencyKey, actor, reqMeta = {
           visitNumber: visitDoc?.visitNumber || '',
           examinationType: usReq?.examinationType,
           feeAmount: Number(usReq?.feeAmount || result.invoice.totalAmount || 500),
+          amountPaid: Number(result.payment.amount || result.invoice.paidAmount || usReq?.feeAmount || 500),
+          paymentNumber: result.payment.paymentNumber || '',
+          transactionRef: result.payment.externalTransactionRef || result.payment.paymentNumber || '',
+          invoiceNumber: result.invoice.invoiceNumber || '',
+          operatorName: actor?.displayName || actor?.username || 'Reception Cashier',
           paymentStatus: 'PAID',
           paidAt: result.payment.collectedAt,
         };
@@ -1669,6 +1731,25 @@ export const reversePayment = async (
             : 'UNPAID'
           : 'PARTIALLY_PAID';
       await invoice.save({ session });
+
+      if (invoice.invoiceCategory === 'ULTRASOUND') {
+        const usReq = await UltrasoundRequest.findOne({ invoiceId: invoice._id }).session(session);
+        if (usReq && !['REPORT_FINALIZED', 'COMPLETED'].includes(usReq.status)) {
+          usReq.paymentStatus = 'UNPAID';
+          usReq.status = 'AWAITING_PAYMENT';
+          usReq.examinationStatus = 'AWAITING_PAYMENT';
+          usReq.paidAt = null;
+          usReq.statusHistory.push({
+            status: 'AWAITING_PAYMENT',
+            examinationStatus: 'AWAITING_PAYMENT',
+            paymentStatus: 'UNPAID',
+            changedBy: actor._id,
+            changedAt: new Date(),
+            note: `Payment reversed (${refundNumber}): ${reason.trim()}`,
+          });
+          await usReq.save({ session });
+        }
+      }
 
       await recordAuditLog({
         actor,

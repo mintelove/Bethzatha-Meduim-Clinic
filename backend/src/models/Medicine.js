@@ -21,7 +21,7 @@ const medicineSchema = new mongoose.Schema(
       default: 'TAB',
     },
     sellingPrice: { type: Number, required: true, default: 300, min: 0 },
-    purchasePrice: { type: Number, default: 200, min: 0 },
+    purchasePrice: { type: Number, default: null, min: 0 },
     currency: { type: String, trim: true, uppercase: true, default: 'ETB' },
     reorderLevel: { type: Number, default: 20, min: 0 },
     description: { type: String, trim: true, maxlength: 400, default: '' },

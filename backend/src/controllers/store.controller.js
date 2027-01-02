@@ -41,6 +41,13 @@ import {
 
 import { initializeMedicineBatches } from '../services/batchInitialization.service.js';
 import { generatePharmacyProfitPdfBuffer } from '../services/pharmacyProfitExport.service.js';
+import {
+  receiveManualPrescription,
+  checkManualPrescriptionStock,
+  reportManualPrescriptionOutOfStock,
+  markPrescriptionDischarged,
+  prepareSelectedMedicinesPayment,
+} from '../services/manualPrescription.service.js';
 
 const getReqMeta = (req) => ({
   ipAddress: req.ip || '',
@@ -424,5 +431,49 @@ export const getWalkInSales = asyncHandler(async (req, res) => {
     message: 'Walk-in pharmacy sales retrieved.',
     data: { sales: result.sales },
     meta: result.meta,
+  });
+});
+
+export const postReceiveManualRx = asyncHandler(async (req, res) => {
+  const data = await receiveManualPrescription(req.params.id, req.user, getReqMeta(req));
+  return sendSuccess(res, {
+    message: 'Prescription marked as received for stock check.',
+    data,
+  });
+});
+
+export const postManualRxStockCheck = asyncHandler(async (req, res) => {
+  const data = await checkManualPrescriptionStock(req.params.id, req.body, req.user, getReqMeta(req));
+  return sendSuccess(res, {
+    message: data.invoice
+      ? 'Stock verified and pharmacy invoice created for payment.'
+      : data.stockCheck?.allAvailable
+        ? 'All checked medicines are available in clinic stock.'
+        : 'Stock check completed: one or more medicines unavailable.',
+    data,
+  });
+});
+
+export const postManualRxOutOfStock = asyncHandler(async (req, res) => {
+  const data = await reportManualPrescriptionOutOfStock(req.params.id, req.body, req.user, getReqMeta(req));
+  return sendSuccess(res, {
+    message: 'OPD doctor notified about out-of-stock medicine(s).',
+    data,
+  });
+});
+
+export const postDischargePrescription = asyncHandler(async (req, res) => {
+  const data = await markPrescriptionDischarged(req.params.id, req.user, getReqMeta(req));
+  return sendSuccess(res, {
+    message: 'Patient marked as discharged on prescription record.',
+    data,
+  });
+});
+
+export const postPrepareSelectedPayment = asyncHandler(async (req, res) => {
+  const data = await prepareSelectedMedicinesPayment(req.params.id, req.body || {}, req.user, getReqMeta(req));
+  return sendSuccess(res, {
+    message: 'Invoice prepared from doctor-selected medicines using live selling prices.',
+    data,
   });
 });

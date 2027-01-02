@@ -14,6 +14,7 @@ import {
 import { storeService } from '../../services/store.service';
 import { receptionService } from '../../services/reception.service';
 import PrescriptionDispenseModal from '../../components/reception/PrescriptionDispenseModal';
+import ManualPrescriptionPreviewModal from '../../components/reception/ManualPrescriptionPreviewModal';
 import { formatCalendarDate } from '../../utils/visitStatus';
 import { useSocket } from '../../context/SocketContext';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
@@ -48,7 +49,8 @@ export default function DispensingPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
-  const [modalRxId, setModalRxId] = useState(() => searchParams.get('prescriptionId') || '');
+  const [modalRxId, setModalRxId] = useState('');
+  const [manualModalRxId, setManualModalRxId] = useState('');
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [dispenseStatus, setDispenseStatus] = useState(() => searchParams.get('dispenseStatus') || 'ALL');
@@ -90,7 +92,7 @@ export default function DispensingPage() {
           sourceType: sourceTypeFilter,
           limit: 40,
         }),
-        receptionService.getStockOverview({ limit: 100 }).catch(() => ({ items: [] })),
+        receptionService.getStockOverview({ limit: 500 }).catch(() => ({ items: [] })),
       ]);
       const list = res.data?.prescriptions || [];
       setPrescriptions(list);
@@ -100,7 +102,18 @@ export default function DispensingPage() {
       const targetId = selectedRx?._id || deepRxId;
       if (targetId) {
         const refreshed = await storeService.getPrescriptionDetail(targetId).catch(() => null);
-        if (refreshed) setSelectedRx(refreshed);
+        if (refreshed) {
+          setSelectedRx(refreshed);
+          if (deepRxId && String(refreshed._id) === String(deepRxId)) {
+            if (refreshed.prescriptionMethod === 'MANUAL_DIGITAL' && !refreshed.invoiceId) {
+              setManualModalRxId(refreshed._id);
+              setModalRxId('');
+            } else {
+              setModalRxId(refreshed._id);
+              setManualModalRxId('');
+            }
+          }
+        }
       }
     } catch (err) {
       setFeedback({ type: 'danger', message: err.response?.data?.message || 'Failed to load prescriptions.' });
@@ -117,11 +130,13 @@ export default function DispensingPage() {
     socket.on('payment:confirmed', refresh);
     socket.on('pharmacy:prescription_created', refresh);
     socket.on('pharmacy:prescription_dispensed', refresh);
+    socket.on('pharmacy:prescription_oos', refresh);
     return () => {
       socket.off('stock:updated', refresh);
       socket.off('payment:confirmed', refresh);
       socket.off('pharmacy:prescription_created', refresh);
       socket.off('pharmacy:prescription_dispensed', refresh);
+      socket.off('pharmacy:prescription_oos', refresh);
     };
   }, [socketCtx?.socket, loadQueue]);
 
@@ -358,6 +373,18 @@ export default function DispensingPage() {
       header: 'Medicines',
       render: (r) => {
         const list = r.items || [];
+        if (r.prescriptionMethod === 'MANUAL_DIGITAL' && list.length === 0) {
+          return (
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.8rem', color: 'var(--accent-primary)' }}>
+                Option A — Manual Rx
+              </div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {r.manualText || 'Pending stock check'}
+              </div>
+            </div>
+          );
+        }
         return (
           <div>
             <div style={{ fontWeight: 700, fontSize: '0.82rem' }}>
@@ -372,21 +399,44 @@ export default function DispensingPage() {
         );
       },
     },
-    { key: 'paymentStatus', header: 'Payment', render: (r) => <span className="glass-sidebar__badge">{r.invoiceId?.status || r.paymentStatus}</span> },
+    {
+      key: 'paymentStatus',
+      header: 'Payment',
+      render: (r) => (
+        <span className="glass-sidebar__badge">
+          {r.prescriptionMethod === 'MANUAL_DIGITAL' && !r.invoiceId
+            ? String(r.workflowStatus || 'STOCK_CHECK_PENDING').replace(/_/g, ' ')
+            : r.invoiceId?.status || r.paymentStatus}
+        </span>
+      ),
+    },
     { key: 'dispenseStatus', header: 'Dispense Status', render: (r) => <span className="glass-sidebar__badge">{r.dispenseStatus}</span> },
     {
       key: 'action',
       header: t('common.actions'),
-      render: (r) => (
-        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-          <GlassButton size="sm" variant="primary" onClick={() => setModalRxId(r._id)}>
-            Pay / Dispense
-          </GlassButton>
-          <GlassButton size="sm" variant={selectedRx?._id === r._id ? 'secondary' : 'ghost'} onClick={() => selectPrescription(r)}>
-            {t('users.viewDetails')}
-          </GlassButton>
-        </div>
-      ),
+      render: (r) => {
+        const needsStockCheck = r.prescriptionMethod === 'MANUAL_DIGITAL' && !r.invoiceId;
+        return (
+          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+            {needsStockCheck ? (
+              <GlassButton size="sm" variant="primary" onClick={() => setManualModalRxId(r._id)}>
+                Review &amp; Check Stock
+              </GlassButton>
+            ) : (
+              <GlassButton size="sm" variant="primary" onClick={() => setModalRxId(r._id)}>
+                Pay / Dispense
+              </GlassButton>
+            )}
+            <GlassButton
+              size="sm"
+              variant={selectedRx?._id === r._id ? 'secondary' : 'ghost'}
+              onClick={() => (needsStockCheck ? setManualModalRxId(r._id) : selectPrescription(r))}
+            >
+              {t('users.viewDetails')}
+            </GlassButton>
+          </div>
+        );
+      },
     },
   ];
 
@@ -1044,6 +1094,19 @@ export default function DispensingPage() {
           )}
         </>
       )}
+
+      <ManualPrescriptionPreviewModal
+        isOpen={Boolean(manualModalRxId)}
+        prescriptionId={manualModalRxId}
+        catalogMedicines={catalogMedicines}
+        onClose={() => setManualModalRxId('')}
+        onInvoiceReady={(rxId) => {
+          setManualModalRxId('');
+          setModalRxId(rxId);
+          loadQueue();
+        }}
+        onRefresh={loadQueue}
+      />
 
       <PrescriptionDispenseModal
         isOpen={Boolean(modalRxId)}

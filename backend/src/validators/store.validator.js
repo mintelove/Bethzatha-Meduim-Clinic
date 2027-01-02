@@ -2,6 +2,15 @@ import { z } from 'zod';
 
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid MongoDB ID');
 
+const nullablePurchasePrice = z
+  .union([z.null(), z.literal(''), z.coerce.number().min(0, 'Purchase price must be 0 or greater')])
+  .optional()
+  .transform((v) => {
+    if (v === undefined) return undefined;
+    if (v === null || v === '') return null;
+    return v;
+  });
+
 export const idParamSchema = z.object({
   id: objectId,
 });
@@ -35,7 +44,7 @@ export const createMedicineSchema = z.object({
     .enum(['TAB', 'CAP', 'BOTTLE', 'VIAL', 'TUBE', 'BOX', 'PACK', 'UNIT'])
     .default('TAB'),
   sellingPrice: z.coerce.number().min(0).default(300),
-  purchasePrice: z.coerce.number().min(0).default(200),
+  purchasePrice: nullablePurchasePrice,
   reorderLevel: z.coerce.number().int().min(0).default(20),
   description: z.string().trim().max(400).optional(),
   requiresPrescription: z.boolean().optional(),
@@ -46,7 +55,7 @@ export const createMedicineSchema = z.object({
       batchNumber: z.string().trim().min(1).max(60),
       expiryDate: z.string().min(4),
       supplierId: objectId.optional().nullable(),
-      purchasePrice: z.coerce.number().min(0).optional(),
+      purchasePrice: nullablePurchasePrice,
       sellingPrice: z.coerce.number().min(0).optional(),
       manufactureDate: z.string().optional().nullable(),
     })
@@ -113,7 +122,7 @@ export const createPurchaseSchema = z.object({
         medicineId: objectId,
         batchNumber: z.string().trim().min(1).max(60),
         quantity: z.coerce.number().int().min(1).max(100000),
-        purchaseCost: z.coerce.number().min(0),
+        purchaseCost: nullablePurchasePrice,
         sellingPrice: z.coerce.number().min(0),
         manufactureDate: z.string().optional().nullable(),
         expiryDate: z.string().min(4),
@@ -156,7 +165,7 @@ export const directBatchSchema = z.object({
   supplierId: objectId.optional().nullable(),
   batchNumber: z.string().trim().min(1).max(60),
   quantity: z.coerce.number().int().min(1).max(100000),
-  purchaseCost: z.coerce.number().min(0).default(0),
+  purchaseCost: nullablePurchasePrice,
   sellingPrice: z.coerce.number().min(0).optional(),
   purchaseDate: z.string().optional().nullable(),
   manufactureDate: z.string().optional().nullable(),
@@ -280,9 +289,24 @@ export const walkInSaleSchema = z.object({
   patientId: objectId.optional().nullable(),
   walkInCustomerName: z.string().trim().max(140).optional().default(''),
   walkInCustomerPhone: z.string().trim().max(40).optional().default(''),
-  paymentMethod: z.string().trim().min(2).max(40).default('CASH'),
+  paymentMethod: z.string().trim().min(2, 'Payment method is required.').max(40),
   externalTransactionRef: z.string().trim().max(100).optional().default(''),
   notes: z.string().trim().max(300).optional().default(''),
+  prescriptionId: objectId.optional().nullable(),
+  priceChangeAcknowledged: z.boolean().optional().default(false),
+  expectedUnitPrices: z
+    .record(z.string(), z.coerce.number().min(0))
+    .optional(),
+  matchedItemSources: z
+    .array(
+      z.object({
+        medicineId: objectId,
+        source: z.enum(['PHARMACY_SEARCH', 'MANUAL_TEXT_MATCHED']).default('MANUAL_TEXT_MATCHED'),
+        manualEntryName: z.string().trim().max(200).optional().default(''),
+      })
+    )
+    .optional()
+    .default([]),
   items: z
     .array(
       z.object({
@@ -305,4 +329,38 @@ export const listWalkInSalesQuerySchema = z.object({
   timezone: z.string().trim().max(80).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export const stockCheckSchema = z.object({
+  confirmAndCreateInvoice: z.boolean().optional().default(false),
+  items: z
+    .array(
+      z.object({
+        lineId: z.string().trim().max(80).optional(),
+        medicineName: z.string().trim().min(1).max(160),
+        matchedMedicineId: z.union([z.null(), z.literal(''), objectId]).optional(),
+        requestedQty: z.coerce.number().int().min(1).max(1000).default(1),
+        dosage: z.string().trim().max(80).optional().default('As prescribed'),
+        frequency: z.string().trim().max(80).optional().default('As directed'),
+        durationDays: z.coerce.number().int().min(1).max(365).optional().default(5),
+        route: z
+          .enum(['ORAL', 'TOPICAL', 'INJECTION', 'IV', 'IM', 'SC', 'OPHTHALMIC', 'OTIC', 'NASAL', 'INHALATION', 'RECTAL', 'OTHER'])
+          .optional()
+          .default('ORAL'),
+        instructions: z.string().trim().max(300).optional().default(''),
+        source: z
+          .enum(['PHARMACY_SEARCH', 'MANUAL_TEXT_MATCHED'])
+          .optional()
+          .default('MANUAL_TEXT_MATCHED'),
+        note: z.string().trim().max(300).optional().default(''),
+      })
+    )
+    .min(1, 'Add at least one medicine line to check stock.'),
+});
+
+export const reportOutOfStockSchema = z.object({
+  unavailableMedicines: z
+    .array(z.string().trim().min(1).max(160))
+    .min(1, 'Specify at least one unavailable medicine.'),
+  note: z.string().trim().max(500).optional().default(''),
 });

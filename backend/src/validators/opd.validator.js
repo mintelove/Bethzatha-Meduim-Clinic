@@ -428,3 +428,105 @@ export const listUltrasoundQuerySchema = z.object({
   q: z.string().trim().max(120).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional().default(40),
 });
+
+// Option A: Manual Digital Prescription schemas
+export const manualDigitalDraftSchema = z.object({
+  visitId: z.string().regex(objectIdRegex, 'Valid visitId is required.'),
+  patientId: z.string().regex(objectIdRegex).optional().nullable(),
+  draftId: z.string().regex(objectIdRegex).optional().nullable(),
+  manualText: z.string().max(10000).refine((v) => String(v || '').trim().length > 0, {
+    message: 'Please write prescription text before saving a draft.',
+  }),
+  clinicalNotes: z.string().trim().max(500).optional().default(''),
+});
+
+export const approveSendManualRxSchema = z.object({
+  visitId: z.string().regex(objectIdRegex, 'Valid visitId is required.'),
+  patientId: z.string().regex(objectIdRegex).optional().nullable(),
+  draftId: z.string().regex(objectIdRegex).optional().nullable(),
+  manualText: z.string().max(10000).refine((v) => String(v || '').trim().length >= 3, {
+    message: 'Please write the complete prescription before sending.',
+  }),
+  clinicalNotes: z.string().trim().max(500).optional().default(''),
+  approved: z.boolean().refine((v) => v === true, {
+    message: 'Doctor approval is required before sending to Reception.',
+  }),
+  idempotencyKey: z.string().trim().max(120).optional().default(''),
+  selectedMedicines: z
+    .array(
+      z.object({
+        medicineId: z.string().regex(objectIdRegex, 'Valid medicineId is required.'),
+        medicineName: z.string().trim().max(160).optional().default(''),
+        strength: z.string().trim().max(60).optional().default(''),
+        requestedQty: z.coerce.number().int().min(1).max(1000).default(1),
+        availableQtyAtCheck: z.coerce.number().int().min(0).optional().default(0),
+        sellingPriceAtCheck: z.coerce.number().min(0).optional().default(0),
+        dosage: z.string().trim().max(80).optional().default(''),
+        frequency: z.string().trim().max(80).optional().default(''),
+        durationDays: z.coerce.number().int().min(1).max(365).optional().default(1),
+        instructions: z.string().trim().max(300).optional().default(''),
+        source: z.literal('PHARMACY_SEARCH').optional().default('PHARMACY_SEARCH'),
+      })
+    )
+    .optional()
+    .default([]),
+  manualEntries: z
+    .array(
+      z.object({
+        medicineName: z.string().trim().min(1).max(160),
+        dosage: z.string().trim().max(80).optional().default(''),
+        frequency: z.string().trim().max(80).optional().default(''),
+        duration: z.string().trim().max(80).optional().default(''),
+        instructions: z.string().trim().max(300).optional().default(''),
+        source: z.literal('MANUAL_TEXT').optional().default('MANUAL_TEXT'),
+      })
+    )
+    .optional()
+    .default([]),
+  stockSearchLog: z
+    .array(
+      z.object({
+        query: z.string().trim().max(120).optional().default(''),
+        medicineId: z.string().regex(objectIdRegex).optional().nullable(),
+        medicineName: z.string().trim().max(160).optional().default(''),
+        availableQtyAtCheck: z.coerce.number().int().min(0).optional().default(0),
+        sellingPriceAtCheck: z.coerce.number().min(0).optional().default(0),
+        status: z.enum(['AVAILABLE', 'OUT_OF_STOCK']).optional().default('AVAILABLE'),
+      })
+    )
+    .optional()
+    .default([]),
+});
+
+export const issueManualPatientCopySchema = z.object({
+  visitId: z.string().regex(objectIdRegex, 'Valid visitId is required.'),
+  patientId: z.string().regex(objectIdRegex).optional().nullable(),
+  originalPrescriptionId: z.string().regex(objectIdRegex).optional().nullable(),
+  manualText: z.string().max(10000).refine((v) => String(v || '').trim().length >= 3, {
+    message: 'Please write the manual prescription content.',
+  }),
+  clinicalNotes: z.string().trim().max(500).optional().default(''),
+  dischargePatient: z.boolean().optional().default(false),
+});
+
+export const respondAlternativeSchema = z.object({
+  notes: z.string().max(10000).optional().default(''),
+  clinicalNotes: z.string().trim().max(500).optional().default(''),
+  items: z
+    .array(
+      z.object({
+        medicineId: z.string().regex(objectIdRegex, 'Valid medicineId is required.'),
+        strength: z.string().trim().max(60).optional().default(''),
+        dosage: z.string().trim().min(1).max(80).default('As prescribed'),
+        frequency: z.string().trim().min(1).max(80).default('As directed'),
+        durationDays: z.coerce.number().int().min(1).max(365).default(5),
+        quantity: z.coerce.number().int().min(1).max(1000).default(1),
+        route: z
+          .enum(['ORAL', 'TOPICAL', 'INJECTION', 'IV', 'IM', 'SC', 'OPHTHALMIC', 'OTIC', 'NASAL', 'INHALATION', 'RECTAL', 'OTHER'])
+          .optional()
+          .default('ORAL'),
+        instructions: z.string().trim().max(300).optional().default(''),
+      })
+    )
+    .min(1, 'Select at least one available alternative medicine.'),
+});

@@ -152,6 +152,16 @@ export default function PrescriptionDispenseModal({
       setError('Generate or link the pharmacy invoice before collecting payment.');
       return;
     }
+    const allowedMethods = rx?.enabledPaymentMethods || [];
+    const normalizedMethod = String(paymentMethod || '').trim().toUpperCase();
+    if (!normalizedMethod || (allowedMethods.length > 0 && !allowedMethods.includes(normalizedMethod))) {
+      setError('Please select a valid enabled payment method before collecting payment.');
+      return;
+    }
+    if (!(balanceAmount > 0)) {
+      setError('Payment amount must be greater than zero.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     setNotice('');
@@ -160,7 +170,7 @@ export default function PrescriptionDispenseModal({
         {
           invoiceId: invoice._id,
           amount: balanceAmount,
-          paymentMethod,
+          paymentMethod: normalizedMethod,
           externalTransactionRef: transactionRef.trim() || undefined,
           notes: `Prescription ${rx?.prescriptionNumber || ''} settlement`,
         },
@@ -522,6 +532,7 @@ export default function PrescriptionDispenseModal({
                     <GlassButton
                       type="button"
                       loading={submitting}
+                      disabled={!paymentMethod || !(balanceAmount > 0)}
                       leftIcon={<CheckCircle2 size={15} />}
                       onClick={handleCollectPayment}
                     >

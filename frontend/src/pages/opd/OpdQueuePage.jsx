@@ -101,11 +101,15 @@ export default function OpdQueuePage() {
     if (!socket) return undefined;
     const refresh = () => loadQueue();
     socket.on('queue:updated', refresh);
+    socket.on('payment:confirmed', refresh);
     socket.on('pharmacy:prescription_created', refresh);
+    socket.on('pharmacy:prescription_paid', refresh);
     socket.on('pharmacy:prescription_dispensed', refresh);
     return () => {
       socket.off('queue:updated', refresh);
+      socket.off('payment:confirmed', refresh);
       socket.off('pharmacy:prescription_created', refresh);
+      socket.off('pharmacy:prescription_paid', refresh);
       socket.off('pharmacy:prescription_dispensed', refresh);
     };
   }, [socketCtx?.socket, loadQueue]);

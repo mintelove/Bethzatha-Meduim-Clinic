@@ -92,6 +92,7 @@ export default function OpdDashboardPage() {
     socket.on('ultrasound:updated', refresh);
     socket.on('ultrasound:paid', refresh);
     socket.on('pharmacy:prescription_created', refresh);
+    socket.on('pharmacy:prescription_paid', refresh);
     socket.on('pharmacy:prescription_dispensed', refresh);
     return () => {
       socket.off('queue:updated', refresh);
@@ -100,6 +101,7 @@ export default function OpdDashboardPage() {
       socket.off('ultrasound:updated', refresh);
       socket.off('ultrasound:paid', refresh);
       socket.off('pharmacy:prescription_created', refresh);
+      socket.off('pharmacy:prescription_paid', refresh);
       socket.off('pharmacy:prescription_dispensed', refresh);
     };
   }, [socketCtx?.socket, loadDashboard]);

@@ -43,6 +43,13 @@ import {
   listUltrasoundTemplates,
   getUltrasoundTemplateById,
 } from '../services/ultrasoundTemplate.service.js';
+import {
+  saveManualDigitalDraft,
+  approveAndSendManualPrescription,
+  issueManualPatientCopyPrescription,
+  createAlternativePrescriptionRevision,
+  getPrescriptionFullHistory,
+} from '../services/manualPrescription.service.js';
 
 const extractReqMeta = (req) => ({
   ip: req.ip,
@@ -390,10 +397,11 @@ export const postReturnVisitForPayment = asyncHandler(async (req, res) => {
 });
 
 export const getUltrasoundTypes = asyncHandler(async (_req, res) => {
-  const { types, standardTemplates, clinicInfo } = await getUltrasoundClinicMeta();
+  const { types, services, defaultUltrasoundFee, currency, standardTemplates, clinicInfo } =
+    await getUltrasoundClinicMeta();
   return sendSuccess(res, {
     message: 'Ultrasound examination types retrieved.',
-    data: { types, standardTemplates, clinicInfo },
+    data: { types, services, defaultUltrasoundFee, currency, standardTemplates, clinicInfo },
   });
 });
 
@@ -469,4 +477,57 @@ export const getUltrasoundReportPdf = asyncHandler(async (req, res) => {
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="ultrasound-${req.params.id}.pdf"`);
   return res.send(buffer);
+});
+
+// Option A: Manual Digital Prescription Controllers
+export const postManualDigitalDraft = asyncHandler(async (req, res) => {
+  const data = await saveManualDigitalDraft(req.body, req.user, extractReqMeta(req));
+  return sendSuccess(res, {
+    message: 'Manual digital prescription draft saved.',
+    data,
+  });
+});
+
+export const postApproveSendManualRx = asyncHandler(async (req, res) => {
+  const data = await approveAndSendManualPrescription(req.body, req.user, extractReqMeta(req));
+  return sendSuccess(res, {
+    statusCode: data.idempotentReplay ? 200 : 201,
+    message: data.idempotentReplay
+      ? 'Prescription already sent to Reception.'
+      : 'Manual digital prescription approved and sent to Reception.',
+    data,
+  });
+});
+
+export const postManualPatientCopyRx = asyncHandler(async (req, res) => {
+  const data = await issueManualPatientCopyPrescription(req.body, req.user, extractReqMeta(req));
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: data.visitDischarged
+      ? 'Manual prescription saved for patient and visit discharged.'
+      : 'Manual prescription saved for patient (external pharmacy copy).',
+    data,
+  });
+});
+
+export const postRespondAlternativeRx = asyncHandler(async (req, res) => {
+  const data = await createAlternativePrescriptionRevision(
+    req.params.id,
+    req.body,
+    req.user,
+    extractReqMeta(req)
+  );
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Alternative prescription created and sent to Reception.',
+    data,
+  });
+});
+
+export const getPrescriptionHistory = asyncHandler(async (req, res) => {
+  const data = await getPrescriptionFullHistory(req.params.id);
+  return sendSuccess(res, {
+    message: 'Prescription history retrieved.',
+    data,
+  });
 });

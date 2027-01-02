@@ -114,6 +114,10 @@ describe('Digital Prescription Default Quantity, Fallback Payment Toast & Multi-
       expect(screen.getAllByText(/Rx Test Patient/i).length).toBeGreaterThan(0);
     });
 
+    // Option A is selected by default; switch to Option B to verify existing default quantity = 1
+    expect(screen.getByTestId('rx-option-a-tab')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByTestId('rx-option-b-tab'));
+
     // Check default quantity input starts at 1
     const qtyInputs = screen.getAllByLabelText(/opd\.rx\.quantity|Quantity/i);
     expect(qtyInputs.length).toBeGreaterThan(0);

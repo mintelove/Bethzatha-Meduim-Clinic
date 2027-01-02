@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
 import {
@@ -33,7 +34,10 @@ import Appointment from '../models/Appointment.js';
 import Invoice from '../models/Invoice.js';
 import InvoiceItem from '../models/InvoiceItem.js';
 import Payment from '../models/Payment.js';
-import { getOrCreateGlobalSettings } from '../models/Setting.js';
+import {
+  getOrCreateGlobalSettings,
+  resolveUltrasoundServiceCatalog,
+} from '../models/Setting.js';
 import { getNextSequence } from '../models/Counter.js';
 import {
   EXPIRABLE_DAILY_VISIT_STATUSES,
@@ -2122,7 +2126,38 @@ export const getOpdLabReports = async (viewerUser = null, query = {}) => {
   };
 };
 
-const ULTRASOUND_FIXED_FEE = 500;
+const resolveConfiguredUltrasoundFee = (settings, examinationType) => {
+  const catalog = resolveUltrasoundServiceCatalog(settings);
+  const needle = String(examinationType || '').trim().toLowerCase();
+  const match = catalog.find((s) => s.examinationType.toLowerCase() === needle);
+  if (match) {
+    if (match.isActive === false) {
+      throw new ApiError(
+        409,
+        'ULTRASOUND_SERVICE_INACTIVE',
+        `"${match.examinationType}" is currently inactive in clinic ultrasound configuration.`
+      );
+    }
+    const fee = roundMoney(match.price);
+    if (!(fee > 0)) {
+      throw new ApiError(
+        400,
+        'ULTRASOUND_PRICE_NOT_CONFIGURED',
+        `A valid positive fee must be configured by Admin for "${match.examinationType}" before requesting payment.`
+      );
+    }
+    return { feeAmount: fee, canonicalExamType: match.examinationType };
+  }
+  const fallbackFee = roundMoney(settings?.ultrasoundFee);
+  if (!(fallbackFee > 0)) {
+    throw new ApiError(
+      400,
+      'ULTRASOUND_PRICE_NOT_CONFIGURED',
+      `No configured price found for ultrasound service "${examinationType}". Ask Admin to configure ultrasound pricing in Settings.`
+    );
+  }
+  return { feeAmount: fallbackFee, canonicalExamType: String(examinationType || '').trim() };
+};
 
 const assertUltrasoundRequestPaid = async (usReq) => {
   if (!usReq) return;
@@ -2137,7 +2172,7 @@ const assertUltrasoundRequestPaid = async (usReq) => {
     throw new ApiError(
       402,
       'PAYMENT_REQUIRED',
-      `Ultrasound payment (${Number(usReq.feeAmount || ULTRASOUND_FIXED_FEE).toFixed(2)} ETB) must be confirmed at Reception before performing examination.`
+      `Ultrasound payment (${Number(usReq.feeAmount || 0).toFixed(2)} ETB) must be confirmed at Reception before performing examination.`
     );
   }
   if (!usReq.invoiceId) {
@@ -2152,7 +2187,7 @@ const assertUltrasoundRequestPaid = async (usReq) => {
     throw new ApiError(
       402,
       'PAYMENT_REQUIRED',
-      `Ultrasound invoice is not fully settled. Reception must collect ${ULTRASOUND_FIXED_FEE.toFixed(2)} ETB before examination.`
+      `Ultrasound invoice is not fully settled. Reception must collect ${Number(usReq.feeAmount || 0).toFixed(2)} ETB before examination.`
     );
   }
   const completedPaymentCount = await Payment.countDocuments({
@@ -2273,11 +2308,12 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
   });
 
   const trimmedExamType = payload.examinationType.trim();
+  const normalizedIdempotencyKey = String(payload.idempotencyKey || '').trim();
 
-  // Safe idempotency replay check
-  if (payload.idempotencyKey) {
+  // Safe idempotency replay check (retries with the same key return the existing request)
+  if (normalizedIdempotencyKey) {
     const existingByKey = await UltrasoundRequest.findOne({
-      idempotencyKey: payload.idempotencyKey,
+      idempotencyKey: normalizedIdempotencyKey,
     }).lean();
     if (existingByKey) {
       const existingInv = existingByKey.invoiceId
@@ -2291,22 +2327,34 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
     }
   }
 
-  // Prevent duplicate active ultrasound requests for same visit & examination type
+  // Always assign a non-null unique idempotency key so MongoDB never collides on null
+  const resolvedIdempotencyKey = normalizedIdempotencyKey || `usreq-${randomUUID()}`;
+
+  // If an active (non-cancelled, non-completed) request already exists for the same visit & exam type,
+  // return it cleanly with reusedExisting: true instead of creating a duplicate invoice or failing.
+  // Completed, finalized, or cancelled requests never block a legitimate new request.
   const dupActive = await UltrasoundRequest.findOne({
     visitId: visit._id,
     examinationType: new RegExp(`^${trimmedExamType.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
     status: { $nin: ['CANCELLED', 'REPORT_FINALIZED', 'COMPLETED'] },
   }).lean();
   if (dupActive) {
-    throw new ApiError(
-      409,
-      'DUPLICATE_ULTRASOUND_REQUEST',
-      `An active ${trimmedExamType} request (${dupActive.requestNumber}) already exists for this consultation.`
-    );
+    const existingInv = dupActive.invoiceId
+      ? await Invoice.findById(dupActive.invoiceId).lean()
+      : null;
+    return {
+      ultrasoundRequest: dupActive,
+      invoice: existingInv,
+      reusedExisting: true,
+    };
   }
 
-  const feeAmount = ULTRASOUND_FIXED_FEE;
-
+  const settings = await getOrCreateGlobalSettings();
+  const { feeAmount, canonicalExamType } = resolveConfiguredUltrasoundFee(
+    settings,
+    trimmedExamType
+  );
+  const currency = settings.currency || 'ETB';
   const session = await mongoose.startSession();
   let output = null;
 
@@ -2349,7 +2397,7 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
             invoiceId: invoice._id,
             itemType: 'ULTRASOUND',
             referenceModel: 'UltrasoundRequest',
-            descriptionEn: `${trimmedExamType} (Ultrasound Examination)`,
+            descriptionEn: `${canonicalExamType} (Ultrasound Examination)`,
             descriptionAm: 'የአልትራሳውንድ ምርመራ',
             quantity: 1,
             unitPrice: feeAmount,
@@ -2380,12 +2428,12 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
             originalSenderUserId: actor._id,
             recipientMode: resolvedUsTarget?.mode || payload.recipientMode || 'DEFAULT_ADMIN',
             assignedRecipientUserId: resolvedUsTarget?.toUserId || null,
-            examinationType: trimmedExamType,
+            examinationType: canonicalExamType,
             clinicalIndication: payload.clinicalIndication || '',
             priority: payload.priority || 'ROUTINE',
             feeAmount,
             invoiceId: invoice._id,
-            idempotencyKey: payload.idempotencyKey || null,
+            idempotencyKey: resolvedIdempotencyKey,
             paymentStatus: 'AWAITING_PAYMENT',
             examinationStatus: 'WAITING_FOR_PAYMENT',
             status: 'AWAITING_PAYMENT',
@@ -2397,7 +2445,7 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
                 paymentStatus: 'AWAITING_PAYMENT',
                 changedBy: actor._id,
                 changedAt: now,
-                note: `Ultrasound requested (${trimmedExamType})`,
+                note: `Ultrasound requested (${canonicalExamType})`,
               },
               {
                 status: 'AWAITING_PAYMENT',
@@ -2454,6 +2502,24 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
         invoice: invoice.toObject(),
       };
     });
+  } catch (err) {
+    // Handle concurrent double-click race on unique idempotencyKey safely
+    if (err?.code === 11000 && err?.keyPattern?.idempotencyKey) {
+      const existingByKey = await UltrasoundRequest.findOne({
+        idempotencyKey: resolvedIdempotencyKey,
+      }).lean();
+      if (existingByKey) {
+        const existingInv = existingByKey.invoiceId
+          ? await Invoice.findById(existingByKey.invoiceId).lean()
+          : null;
+        return {
+          ultrasoundRequest: existingByKey,
+          invoice: existingInv,
+          idempotentReplay: true,
+        };
+      }
+    }
+    throw err;
   } finally {
     await session.endSession();
   }
@@ -2489,10 +2555,13 @@ export const createUltrasoundRequest = async (payload, actor, reqMeta = {}) => {
         requiresPayment: true,
         paymentLocked: true,
         paymentAmount: Number(outstandingAmount),
-        currency: 'ETB',
+        currency,
         invoiceId: String(output.invoice._id),
         invoiceNumber: output.invoice.invoiceNumber,
         examinationType: output.ultrasoundRequest.examinationType,
+        clinicalIndication: output.ultrasoundRequest.clinicalIndication || '',
+        referringDoctor: actor?.displayName || actor?.username || 'OPD Doctor',
+        requestedAt: output.ultrasoundRequest.createdAt || new Date(),
         reasonCode: 'ULTRASOUND_PAYMENT',
       },
     }),
@@ -3884,47 +3953,70 @@ export const generatePrescriptionPdfBuffer = async (prescriptionId) => {
       lineTotal: Number(it.lineTotal || (Number(it.unitPriceSnapshot || it.unitPrice || 0) * Number(it.quantity || 1))),
     }));
 
-    drawPdfTable(doc, {
-      columns: [
-        { key: 'idx', label: '#', flex: 0.4, align: 'center' },
-        { key: 'medicine', label: 'Medicine & Strength', flex: 2.5, bold: true },
-        { key: 'dosage', label: 'Dosage', flex: 1.0 },
-        { key: 'frequency', label: 'Frequency', flex: 1.1 },
-        { key: 'duration', label: 'Duration', flex: 0.9 },
-        { key: 'route', label: 'Route', flex: 0.9 },
-        { key: 'qty', label: 'Qty', flex: 0.55, align: 'right', bold: true },
-      ],
-      rows: tableRows,
-      headerBg: isExternal ? CLINIC_PDF_COLORS.amber : CLINIC_PDF_COLORS.navy,
-      fontSize: 8.2,
-      emptyMessage: 'No medications listed on this prescription.',
-      subRowRenderer: (row, yPos, { left, usableW, bottomLimit }) => {
-        if (!row.instructions) return yPos;
-        doc.font('Helvetica-Oblique').fontSize(7.6);
-        const h = doc.heightOfString(`Instructions: ${row.instructions}`, { width: usableW - 24 });
-        const boxH = Math.max(14, Math.ceil(h) + 5);
-        let y = yPos;
-        if (y + boxH > bottomLimit) {
-          doc.addPage();
-          y = doc.page.margins.top;
-        }
-        doc.rect(left, y, usableW, boxH).fill(CLINIC_PDF_COLORS.softTeal);
-        doc
-          .moveTo(left, y + boxH)
-          .lineTo(left + usableW, y + boxH)
-          .lineWidth(0.4)
-          .strokeColor(CLINIC_PDF_COLORS.borderLight)
-          .stroke();
-        doc
-          .font('Helvetica-Oblique')
-          .fontSize(7.6)
-          .fillColor(CLINIC_PDF_COLORS.textSecondary)
-          .text(`Instructions: ${row.instructions}`, left + 16, y + 3, {
-            width: usableW - 24,
-          });
-        return y + boxH;
-      },
-    });
+    if (rx.manualText && String(rx.manualText).trim() && tableRows.length === 0) {
+      ensurePdfSpace(doc, 60);
+      const boxX = doc.page.margins.left;
+      const boxW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+      const textContent = String(rx.manualText).trim();
+      doc.font('Helvetica').fontSize(10);
+      const textH = doc.heightOfString(textContent, { width: boxW - 24, lineGap: 4 });
+      const boxH = Math.max(80, Math.ceil(textH) + 34);
+      const boxY = doc.y;
+      doc.roundedRect(boxX, boxY, boxW, boxH, 5).fillAndStroke('#f8fafc', CLINIC_PDF_COLORS.border);
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(9)
+        .fillColor(CLINIC_PDF_COLORS.navy)
+        .text('Rx — Written Prescription', boxX + 12, boxY + 9);
+      doc
+        .font('Helvetica')
+        .fontSize(9.8)
+        .fillColor('#0f172a')
+        .text(textContent, boxX + 12, boxY + 26, { width: boxW - 24, lineGap: 4 });
+      doc.y = boxY + boxH + 12;
+    } else {
+      drawPdfTable(doc, {
+        columns: [
+          { key: 'idx', label: '#', flex: 0.4, align: 'center' },
+          { key: 'medicine', label: 'Medicine & Strength', flex: 2.5, bold: true },
+          { key: 'dosage', label: 'Dosage', flex: 1.0 },
+          { key: 'frequency', label: 'Frequency', flex: 1.1 },
+          { key: 'duration', label: 'Duration', flex: 0.9 },
+          { key: 'route', label: 'Route', flex: 0.9 },
+          { key: 'qty', label: 'Qty', flex: 0.55, align: 'right', bold: true },
+        ],
+        rows: tableRows,
+        headerBg: isExternal ? CLINIC_PDF_COLORS.amber : CLINIC_PDF_COLORS.navy,
+        fontSize: 8.2,
+        emptyMessage: 'No medications listed on this prescription.',
+        subRowRenderer: (row, yPos, { left, usableW, bottomLimit }) => {
+          if (!row.instructions) return yPos;
+          doc.font('Helvetica-Oblique').fontSize(7.6);
+          const h = doc.heightOfString(`Instructions: ${row.instructions}`, { width: usableW - 24 });
+          const boxH = Math.max(14, Math.ceil(h) + 5);
+          let y = yPos;
+          if (y + boxH > bottomLimit) {
+            doc.addPage();
+            y = doc.page.margins.top;
+          }
+          doc.rect(left, y, usableW, boxH).fill(CLINIC_PDF_COLORS.softTeal);
+          doc
+            .moveTo(left, y + boxH)
+            .lineTo(left + usableW, y + boxH)
+            .lineWidth(0.4)
+            .strokeColor(CLINIC_PDF_COLORS.borderLight)
+            .stroke();
+          doc
+            .font('Helvetica-Oblique')
+            .fontSize(7.6)
+            .fillColor(CLINIC_PDF_COLORS.textSecondary)
+            .text(`Instructions: ${row.instructions}`, left + 16, y + 3, {
+              width: usableW - 24,
+            });
+          return y + boxH;
+        },
+      });
+    }
 
     const totalEstimate = Number(
       rx.totalAmount ?? tableRows.reduce((s, r) => s + (Number.isFinite(r.lineTotal) ? r.lineTotal : 0), 0)
@@ -3999,21 +4091,19 @@ const DEFAULT_ULTRASOUND_EXAM_TYPES = [
 
 export const getUltrasoundExamTypes = async () => {
   const settings = await getOrCreateGlobalSettings();
-  const types =
-    Array.isArray(settings.ultrasoundExamTypes) && settings.ultrasoundExamTypes.length > 0
-      ? settings.ultrasoundExamTypes
-      : DEFAULT_ULTRASOUND_EXAM_TYPES;
-  return types;
+  const services = resolveUltrasoundServiceCatalog(settings).filter((s) => s.isActive !== false);
+  return services.map((s) => s.examinationType);
 };
 
 export const getUltrasoundClinicMeta = async () => {
   const settings = await getOrCreateGlobalSettings();
-  const types =
-    Array.isArray(settings.ultrasoundExamTypes) && settings.ultrasoundExamTypes.length > 0
-      ? settings.ultrasoundExamTypes
-      : DEFAULT_ULTRASOUND_EXAM_TYPES;
+  const services = resolveUltrasoundServiceCatalog(settings).filter((s) => s.isActive !== false);
+  const types = services.map((s) => s.examinationType);
   return {
     types,
+    services,
+    defaultUltrasoundFee: Number(settings.ultrasoundFee ?? 500),
+    currency: settings.currency || 'ETB',
     standardTemplates: ETU_ULTRASOUND_TEMPLATES,
     clinicInfo: {
       clinicNameEn: settings.clinicNameEn || 'Bethzatha Medium Clinic',
@@ -4212,9 +4302,14 @@ export const createUltrasoundReport = async (payload, actor, reqMeta = {}) => {
       visitId: visit._id,
       status: { $in: ['PAID', 'EXAMINATION_IN_PROGRESS', 'IN_PROGRESS', 'AWAITING_PAYMENT', 'REQUESTED'] },
     }).sort({ createdAt: -1 });
-    if (linkedUsReq) {
-      await assertUltrasoundRequestPaid(linkedUsReq);
+    if (!linkedUsReq) {
+      throw new ApiError(
+        402,
+        'PAYMENT_REQUIRED',
+        'Please send the patient to Reception for ultrasound payment and confirm payment before starting the ultrasound examination.'
+      );
     }
+    await assertUltrasoundRequestPaid(linkedUsReq);
   }
 
   const dateBucket = getDateBucket();

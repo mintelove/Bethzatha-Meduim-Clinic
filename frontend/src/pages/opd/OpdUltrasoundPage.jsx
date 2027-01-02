@@ -43,6 +43,7 @@ import PageContent from '../../components/layout/PageContent';
 import UltrasoundReportPreviewModal from '../../components/opd/UltrasoundReportPreviewModal';
 import OpdSectionPreviewModal from '../../components/opd/OpdSectionPreviewModal';
 import StandardUltrasoundTemplatePanel from '../../components/opd/StandardUltrasoundTemplatePanel';
+import RecipientSelect from '../../components/common/RecipientSelect';
 import {
   ETU_ULTRASOUND_TEMPLATES,
   findEtuUltrasoundTemplate,
@@ -58,6 +59,7 @@ import { receptionService } from '../../services/reception.service';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { useTransferSuccess } from '../../context/TransferSuccessContext';
+import '../../styles/manual-prescription.css';
 
 const WordStyleUltrasoundEditor = lazy(() =>
   import('../../components/opd/WordStyleUltrasoundEditor')
@@ -246,8 +248,15 @@ export default function OpdUltrasoundPage({
   const { showTransferSuccess } = useTransferSuccess();
 
   const [examTypes, setExamTypes] = useState(DEFAULT_EXAM_TYPES);
+  const [usServices, setUsServices] = useState([]);
+  const [selectedPayExamType, setSelectedPayExamType] = useState('');
+  const [usCurrency, setUsCurrency] = useState('ETB');
+  const [usRequestPriority, setUsRequestPriority] = useState('ROUTINE');
+  const [usRecipient, setUsRecipient] = useState({ mode: 'DEFAULT_ADMIN', userId: '', value: '' });
   const [clinicInfo, setClinicInfo] = useState(null);
   const [templates, setTemplates] = useState([]);
+  const [paidApprovalModal, setPaidApprovalModal] = useState(null);
+  const pendingUsPayKeyRef = useRef({ signature: '', key: '' });
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
 
   // Option A — ETU Standard Ultrasound Templates state (DEFAULT mode)
@@ -601,6 +610,12 @@ export default function OpdUltrasoundPage({
       if (meta?.types?.length) {
         setExamTypes(meta.types);
       }
+      if (Array.isArray(meta?.services)) {
+        setUsServices(meta.services);
+      }
+      if (meta?.currency) {
+        setUsCurrency(meta.currency);
+      }
       if (Array.isArray(meta?.standardTemplates) && meta.standardTemplates.length > 0) {
         setStandardTemplates(meta.standardTemplates);
       }
@@ -879,15 +894,56 @@ export default function OpdUltrasoundPage({
     const socket = socketCtx?.socket;
     if (!socket || typeof opdService.listUltrasoundRequests !== 'function') return undefined;
     const refreshQueue = () => refreshUltrasoundQueue();
-    socket.on('ultrasound:paid', refreshQueue);
+    const handlePaidEvent = (payload) => {
+      refreshUltrasoundQueue();
+      if (!payload) return;
+      const matchesVisit =
+        !selectedVisitId ||
+        String(payload.visitId || '') === String(selectedVisitId) ||
+        String(payload.patientId || '') === String(selectedPatient?._id || '');
+      if (matchesVisit) {
+        setPaidApprovalModal({
+          ultrasoundRequestId: payload.ultrasoundRequestId || '',
+          requestNumber: payload.requestNumber || '',
+          patientName: payload.patientName || selectedPatient?.fullName || 'Patient',
+          patientCode: payload.patientCode || selectedPatient?.patientCode || '',
+          examinationType: payload.examinationType || 'Ultrasound Examination',
+          amountPaid: Number(payload.amountPaid ?? payload.feeAmount ?? 0),
+          paidAt: payload.paidAt || new Date().toISOString(),
+          transactionRef: payload.transactionRef || payload.paymentNumber || payload.invoiceNumber || '—',
+          operatorName: payload.operatorName || 'Reception Cashier',
+        });
+      }
+    };
+    const handleSettingsUpdated = () => {
+      if (typeof opdService.getUltrasoundMeta !== 'function') return;
+      opdService
+        .getUltrasoundMeta()
+        .then((meta) => {
+          if (meta?.types?.length) setExamTypes(meta.types);
+          if (Array.isArray(meta?.services)) {
+            setUsServices(meta.services);
+            setSelectedPayExamType((prev) =>
+              meta.services.some((s) => s.examinationType === prev) ? prev : ''
+            );
+          }
+          if (meta?.currency) setUsCurrency(meta.currency);
+        })
+        .catch(() => {});
+    };
+    socket.on('ultrasound:paid', handlePaidEvent);
     socket.on('ultrasound:requested', refreshQueue);
     socket.on('payment:confirmed', refreshQueue);
+    socket.on('ultrasound:updated', refreshQueue);
+    socket.on('settings:updated', handleSettingsUpdated);
     return () => {
-      socket.off('ultrasound:paid', refreshQueue);
+      socket.off('ultrasound:paid', handlePaidEvent);
       socket.off('ultrasound:requested', refreshQueue);
       socket.off('payment:confirmed', refreshQueue);
+      socket.off('ultrasound:updated', refreshQueue);
+      socket.off('settings:updated', handleSettingsUpdated);
     };
-  }, [socketCtx?.socket, refreshUltrasoundQueue]);
+  }, [socketCtx?.socket, refreshUltrasoundQueue, selectedVisitId, selectedPatient?._id, selectedPatient?.fullName, selectedPatient?.patientCode]);
 
   const activeUsRequest = useMemo(() => {
     if (selectedUltrasoundRequestId) {
@@ -906,39 +962,100 @@ export default function OpdUltrasoundPage({
     return null;
   }, [selectedUltrasoundRequestId, selectedVisitId, ultrasoundRequestsQueue]);
 
-  const isPaymentLocked = Boolean(
-    activeUsRequest && activeUsRequest.paymentStatus !== 'PAID' && activeUsRequest.status !== 'CANCELLED'
+  const hasConfirmedPaidRequest = Boolean(
+    activeUsRequest &&
+      activeUsRequest.paymentStatus === 'PAID' &&
+      activeUsRequest.status !== 'CANCELLED'
   );
+
+  // Block examination & report saving whenever payment is unpaid, pending, reversed, or not yet requested
+  const isPaymentLocked = Boolean(
+    selectedPatient &&
+      selectedVisitId &&
+      !isFinalized &&
+      (activeUsRequest
+        ? activeUsRequest.paymentStatus !== 'PAID' || activeUsRequest.status === 'CANCELLED'
+        : true)
+  );
+
+  const selectedPayService = useMemo(() => {
+    const needle = String(selectedPayExamType || '').trim().toLowerCase();
+    if (!needle) return null;
+    return (
+      (usServices || []).find(
+        (s) => String(s.examinationType || '').trim().toLowerCase() === needle
+      ) || null
+    );
+  }, [selectedPayExamType, usServices]);
 
   const handleQuickSendUsPayment = async () => {
     if (!selectedVisitId || saving || typeof opdService.createUltrasoundRequest !== 'function') return;
+    if (!selectedPayService) {
+      setFeedback({
+        type: 'warning',
+        message: 'Please select an ultrasound examination type from the dropdown before sending the patient for payment.',
+      });
+      return;
+    }
+    const examTypeValue = selectedPayService.examinationType;
+    const authoritativePatientId = String(selectedPatient?._id || embeddedPatient?._id || '');
+    const attemptSig = `${selectedVisitId}|${examTypeValue.trim().toLowerCase()}`;
+    if (pendingUsPayKeyRef.current.signature !== attemptSig || !pendingUsPayKeyRef.current.key) {
+      const freshKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `usreq-${crypto.randomUUID()}`
+          : `usreq-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      pendingUsPayKeyRef.current = { signature: attemptSig, key: freshKey };
+    }
+    const idempotencyKey = pendingUsPayKeyRef.current.key;
+
     setSaving(true);
     setFeedback(null);
     try {
+      // Price is NEVER sent from the client; backend resolves configured price from Admin settings.
       const res = await opdService.createUltrasoundRequest({
+        ...(authoritativePatientId ? { patientId: authoritativePatientId } : {}),
         visitId: selectedVisitId,
-        examinationType: resolvedExamType || form.examinationType || 'Abdominal Ultrasound',
-        clinicalIndication: form.clinicalIndication || '',
-        priority: 'ROUTINE',
+        examinationType: examTypeValue,
+        clinicalIndication: (form.clinicalIndication || '').trim(),
+        priority: usRequestPriority || 'ROUTINE',
+        ...(usRecipient.mode ? { recipientMode: usRecipient.mode } : {}),
+        ...(usRecipient.userId ? { recipientUserId: usRecipient.userId } : {}),
+        idempotencyKey,
       });
+      pendingUsPayKeyRef.current = { signature: '', key: '' };
       setSelectedUltrasoundRequestId(res.ultrasoundRequest?._id || '');
+      const chargedAmount = Number(
+        res.ultrasoundRequest?.feeAmount ??
+          res.invoice?.totalAmount ??
+          selectedPayService.price ??
+          0
+      );
       const updatedQueue = await opdService.listUltrasoundRequests({ limit: 25 }).catch(() => []);
       setUltrasoundRequestsQueue(Array.isArray(updatedQueue) ? updatedQueue : []);
-      setFeedback({
-        type: 'success',
-        message: `Ultrasound request ${res.ultrasoundRequest?.requestNumber || ''} (500.00 ETB) sent to Reception Cashier.`,
-      });
-      showTransferSuccess({
-        title: 'PATIENT SENT TO RECEPTION FOR ULTRASOUND PAYMENT SUCCESSFULLY!',
-        description: '500.00 ETB ultrasound invoice transferred to Reception Cashier. Examination unlocks after payment.',
-        meta: [
-          ...(res.ultrasoundRequest?.requestNumber
-            ? [{ label: 'Request', value: res.ultrasoundRequest.requestNumber }]
-            : []),
-          { label: 'Fee', value: '500.00 ETB' },
-        ],
-        dedupeKey: `opd-us-quick:${res.ultrasoundRequest?._id || selectedVisitId}`,
-      });
+      if (res.reusedExisting || res.idempotentReplay) {
+        setFeedback({
+          type: 'info',
+          message: `Existing active request ${res.ultrasoundRequest?.requestNumber || ''} (${res.ultrasoundRequest?.status || 'AWAITING_PAYMENT'}) is already sent to Reception Cashier.`,
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          message: `Ultrasound request ${res.ultrasoundRequest?.requestNumber || ''} (${chargedAmount.toFixed(2)} ${usCurrency}) sent to Reception Cashier.`,
+        });
+        showTransferSuccess({
+          title: 'PATIENT SENT TO RECEPTION FOR ULTRASOUND PAYMENT SUCCESSFULLY!',
+          description: `${chargedAmount.toFixed(2)} ${usCurrency} ultrasound invoice (${examTypeValue}) transferred to Reception Cashier. Examination unlocks after payment.`,
+          meta: [
+            ...(res.ultrasoundRequest?.requestNumber
+              ? [{ label: 'Request', value: res.ultrasoundRequest.requestNumber }]
+              : []),
+            { label: 'Examination', value: examTypeValue },
+            { label: 'Fee', value: `${chargedAmount.toFixed(2)} ${usCurrency}` },
+          ],
+          dedupeKey: `opd-us-quick:${res.ultrasoundRequest?._id || selectedVisitId}`,
+        });
+      }
     } catch (err) {
       setFeedback({
         type: 'danger',
@@ -1697,13 +1814,13 @@ export default function OpdUltrasoundPage({
         <GlassNotification type={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />
       )}
 
-      {/* Paid & Pending Ultrasound Examination Queue (500 ETB Workflow) */}
+      {/* Paid & Pending Ultrasound Examination Queue */}
       {(queueDateFilter.preset !== 'ALL' ||
         ultrasoundRequestsQueue.filter((r) => !['COMPLETED', 'REPORT_FINALIZED', 'CANCELLED'].includes(r.status)).length > 0) && (
         <GlassPanel>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.7rem' }}>
             <h3 style={{ fontSize: '0.96rem', fontWeight: 800 }}>
-              Ultrasound Examination Queue (500.00 ETB Paid Ready for Examination)
+              Ultrasound Examination Queue (Paid Ready for Examination)
             </h3>
             <span className="glass-sidebar__badge" style={{ background: 'rgba(20,184,166,0.16)', color: '#2dd4bf' }}>
               {ultrasoundRequestsQueue.filter((r) => r.paymentStatus === 'PAID' && !['COMPLETED', 'REPORT_FINALIZED', 'CANCELLED'].includes(r.status)).length} Paid & Ready
@@ -1753,7 +1870,7 @@ export default function OpdUltrasoundPage({
                         {req.patientId?.fullName || 'Patient'} <code>{req.patientId?.patientCode || ''}</code>
                       </div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                        {req.examinationType} · <code>{req.requestNumber}</code> · {Number(req.feeAmount || 500).toFixed(2)} ETB
+                        {req.examinationType} · <code>{req.requestNumber}</code> · {Number(req.feeAmount ?? 0).toFixed(2)} {usCurrency}
                       </div>
                       <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
                         Visit: <code>{req.visitId?.visitNumber || '—'}</code> · Requested by:{' '}
@@ -1769,7 +1886,7 @@ export default function OpdUltrasoundPage({
                               : { background: 'var(--wf-pending-bg)', color: 'var(--wf-pending)' }
                           }
                         >
-                          {isPaid ? '500.00 ETB PAID' : 'AWAITING_PAYMENT'}
+                          {isPaid ? `${Number(req.feeAmount ?? 0).toFixed(2)} ${usCurrency} PAID` : 'AWAITING_PAYMENT'}
                         </span>
                         <span className="glass-sidebar__badge">
                           {req.examinationStatus || req.status}
@@ -1846,24 +1963,109 @@ export default function OpdUltrasoundPage({
         </GlassPanel>
       )}
 
-      {isPaymentLocked && (
+      {isPaymentLocked && activeUsRequest && activeUsRequest.status !== 'CANCELLED' && (
         <GlassNotification
           type="warning"
-          title="Waiting for 500.00 ETB Reception Payment"
-          message={`Request ${activeUsRequest?.requestNumber || ''} (${activeUsRequest?.examinationType || 'Ultrasound'}) is AWAITING_PAYMENT. Examination and report finalization are locked until Reception confirms 500.00 ETB payment.`}
+          title="Waiting for Ultrasound Payment Confirmation"
+          message={`Request ${activeUsRequest?.requestNumber || ''} (${activeUsRequest?.examinationType || 'Ultrasound'}) is ${activeUsRequest?.status || 'AWAITING_PAYMENT'}. Examination and report finalization remain locked until Reception confirms payment.`}
         />
       )}
 
-      {!activeUsRequest && selectedPatient && selectedVisitId && !isFinalized && currentUser?.role === 'OPD_DOCTOR' && (
-        <GlassNotification
-          type="info"
-          title="Ultrasound Payment Authorization"
-          message="Send the patient to Reception Cashier to collect the fixed 500.00 ETB ultrasound fee before examination proceeds."
-          action={{
-            label: 'Send Patient to Reception for Ultrasound Payment',
-            onClick: handleQuickSendUsPayment,
-          }}
-        />
+      {!hasConfirmedPaidRequest && selectedPatient && selectedVisitId && !isFinalized && (
+        <div
+          className="us-pay-gate-banner"
+          data-testid="ultrasound-payment-gate"
+          style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.75rem' }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.6rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+              <strong style={{ fontSize: '0.94rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <AlertTriangle size={17} style={{ color: '#ef4444' }} />
+                Payment Confirmation Required Before Ultrasound Examination
+              </strong>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                {activeUsRequest && activeUsRequest.status !== 'CANCELLED'
+                  ? `Request ${activeUsRequest.requestNumber || ''} (${activeUsRequest.examinationType} · ${Number(activeUsRequest.feeAmount ?? 0).toFixed(2)} ${usCurrency}) is awaiting payment confirmation at Reception Cashier.`
+                  : 'Select an active ultrasound examination type configured by Admin, enter clinical indication, and send the patient to Reception Cashier.'}
+              </span>
+            </div>
+            {selectedPayService && (
+              <span
+                className="glass-sidebar__badge"
+                data-testid="us-configured-fee-badge"
+                style={{ background: 'rgba(20,184,166,0.18)', color: '#2dd4bf', fontWeight: 800, fontSize: '0.82rem' }}
+              >
+                {selectedPayService.examinationType} — {Number(selectedPayService.price).toFixed(2)} {usCurrency}
+              </span>
+            )}
+          </div>
+
+          <div className="bmc-form-grid bmc-form-grid--auto bmc-form-grid--end" style={{ gap: '0.65rem' }}>
+            <GlassSelect
+              label="Select Ultrasound Examination Type *"
+              data-testid="us-exam-type-selector"
+              disabled={saving || Boolean(activeUsRequest && activeUsRequest.status !== 'CANCELLED')}
+              value={selectedPayExamType}
+              onChange={(e) => {
+                const nextType = e.target.value;
+                setSelectedPayExamType(nextType);
+                if (nextType) {
+                  handleExamTypeChange(nextType);
+                }
+              }}
+              options={[
+                { value: '', label: 'Select an ultrasound examination...' },
+                ...(usServices || []).map((svc) => ({
+                  value: svc.examinationType,
+                  label: `${svc.examinationType} – ${Number(svc.price).toFixed(2)} ${usCurrency}`,
+                })),
+              ]}
+            />
+            <GlassSelect
+              label="Priority"
+              disabled={saving || Boolean(activeUsRequest && activeUsRequest.status !== 'CANCELLED')}
+              value={usRequestPriority}
+              onChange={(e) => setUsRequestPriority(e.target.value)}
+              options={[
+                { value: 'ROUTINE', label: 'Routine' },
+                { value: 'URGENT', label: 'Urgent' },
+                { value: 'STAT', label: 'Emergency / STAT' },
+              ]}
+            />
+            <GlassInput
+              label="Clinical Indication"
+              disabled={saving || Boolean(activeUsRequest && activeUsRequest.status !== 'CANCELLED')}
+              placeholder="e.g. RUQ abdominal pain, rule out gallstones"
+              value={form.clinicalIndication}
+              onChange={(e) => setForm((p) => ({ ...p, clinicalIndication: e.target.value }))}
+            />
+            <RecipientSelect
+              label="Radiology Recipient"
+              workflow="OPD_TO_RADIOLOGY"
+              visitId={selectedVisitId}
+              value={usRecipient.value}
+              defaultMode="DEFAULT_ADMIN"
+              onChange={setUsRecipient}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="us-pay-gate-btn"
+              disabled={
+                saving ||
+                !selectedPayService ||
+                Boolean(activeUsRequest && activeUsRequest.status !== 'CANCELLED')
+              }
+              onClick={handleQuickSendUsPayment}
+              data-testid="send-ultrasound-payment-btn"
+            >
+              <AlertTriangle size={17} />
+              <span>Send Patient to Reception for Ultrasound Payment</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Standalone Patient Selection & Queue Picker (hidden when embedded in Consultation Workspace) */}
@@ -3077,6 +3279,99 @@ export default function OpdUltrasoundPage({
           navigate(routePath);
         }}
       />
+
+      {/* Prominent Payment Confirmed Approval Modal */}
+      <GlassModal
+        isOpen={Boolean(paidApprovalModal)}
+        onClose={() => setPaidApprovalModal(null)}
+        title="Ultrasound Payment Approved"
+        size="md"
+      >
+        {paidApprovalModal && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }} data-testid="ultrasound-paid-approval-modal">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span className="mrx-badge mrx-badge--success" style={{ fontSize: '0.8rem', padding: '0.32rem 0.78rem' }}>
+                <CheckCircle2 size={14} /> Payment Confirmed
+              </span>
+              {paidApprovalModal.requestNumber && (
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+                  {paidApprovalModal.requestNumber}
+                </span>
+              )}
+            </div>
+
+            <div className="mrx-doc-meta">
+              <div>
+                <div className="mrx-meta-label">Patient</div>
+                <div className="mrx-meta-value">
+                  {paidApprovalModal.patientName} {paidApprovalModal.patientCode ? `(${paidApprovalModal.patientCode})` : ''}
+                </div>
+              </div>
+              <div>
+                <div className="mrx-meta-label">Ultrasound Service</div>
+                <div className="mrx-meta-value">{paidApprovalModal.examinationType}</div>
+              </div>
+              <div>
+                <div className="mrx-meta-label">Amount Paid</div>
+                <div className="mrx-meta-value" style={{ color: '#10b981' }}>
+                  {Number(paidApprovalModal.amountPaid || 0).toFixed(2)} ETB
+                </div>
+              </div>
+              <div>
+                <div className="mrx-meta-label">Payment Date &amp; Time</div>
+                <div className="mrx-meta-value">
+                  {paidApprovalModal.paidAt ? new Date(paidApprovalModal.paidAt).toLocaleString() : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="mrx-meta-label">Transaction Reference</div>
+                <div className="mrx-meta-value">{paidApprovalModal.transactionRef}</div>
+              </div>
+              <div>
+                <div className="mrx-meta-label">Receptionist / Operator</div>
+                <div className="mrx-meta-value">{paidApprovalModal.operatorName}</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.55rem' }}>
+              <GlassButton variant="secondary" onClick={() => setPaidApprovalModal(null)}>
+                Close
+              </GlassButton>
+              <GlassButton
+                variant="primary"
+                leftIcon={<ScanLine size={15} />}
+                data-testid="proceed-ultrasound-exam-btn"
+                onClick={async () => {
+                  const reqId = paidApprovalModal.ultrasoundRequestId;
+                  if (reqId) {
+                    setSelectedUltrasoundRequestId(reqId);
+                    if (typeof opdService.startUltrasoundRequest === 'function') {
+                      try {
+                        await opdService.startUltrasoundRequest(reqId);
+                        await refreshUltrasoundQueue();
+                      } catch (err) {
+                        setFeedback({
+                          type: 'danger',
+                          message: err.response?.data?.message || 'Payment verification failed on server.',
+                        });
+                        setPaidApprovalModal(null);
+                        return;
+                      }
+                    }
+                  }
+                  setPaidApprovalModal(null);
+                  setFeedback({
+                    type: 'success',
+                    message: 'Payment verified. You may now proceed with the ultrasound examination.',
+                  });
+                }}
+              >
+                Proceed to Ultrasound Examination
+              </GlassButton>
+            </div>
+          </div>
+        )}
+      </GlassModal>
     </WrapperComponent>
   );
 }

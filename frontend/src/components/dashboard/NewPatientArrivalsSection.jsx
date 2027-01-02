@@ -63,6 +63,7 @@ export default function NewPatientArrivalsSection({
   department = 'ALL',
   fallbackRoute = '/',
   onArrivalsChange = null,
+  onOpenPrescription = null,
 }) {
   const navigate = useNavigate();
   const socketCtx = useSocket();
@@ -163,6 +164,10 @@ export default function NewPatientArrivalsSection({
   };
 
   const handleOpenArrival = async (transfer) => {
+    if (transfer?.entityType === 'Prescription' && transfer?.entityId && typeof onOpenPrescription === 'function') {
+      onOpenPrescription(String(transfer.entityId), transfer);
+      return;
+    }
     if (transfer?.isNewArrival && typeof transferService?.acknowledgeTransfer === 'function') {
       transferService.acknowledgeTransfer(transfer._id).catch(() => {});
     }
@@ -269,7 +274,7 @@ export default function NewPatientArrivalsSection({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                     <span className="arrival-new-badge">
                       <Sparkles size={11} />
-                      NEW PATIENT – JUST ARRIVED
+                      {item.entityType === 'Prescription' ? 'PRESCRIPTION REQUEST' : 'NEW PATIENT – JUST ARRIVED'}
                     </span>
                     <span
                       className="glass-sidebar__badge"
@@ -280,7 +285,7 @@ export default function NewPatientArrivalsSection({
                         fontWeight: 700,
                       }}
                     >
-                      {tone.label}
+                      {item.metadata?.prescriptionNumber || tone.label}
                     </span>
                   </div>
 

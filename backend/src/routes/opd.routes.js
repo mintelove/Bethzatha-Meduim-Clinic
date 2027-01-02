@@ -23,6 +23,10 @@ import {
   listUltrasoundRequestsQuerySchema,
   createPrescriptionSchema,
   savePrescriptionDraftSchema,
+  manualDigitalDraftSchema,
+  approveSendManualRxSchema,
+  issueManualPatientCopySchema,
+  respondAlternativeSchema,
   returnForPaymentSchema,
   createUltrasoundReportSchema,
   updateUltrasoundReportSchema,
@@ -54,6 +58,11 @@ import {
   postPrescription,
   getPrescriptionDraft,
   postPrescriptionDraft,
+  postManualDigitalDraft,
+  postApproveSendManualRx,
+  postManualPatientCopyRx,
+  postRespondAlternativeRx,
+  getPrescriptionHistory,
   getWorkspaceDraft,
   putWorkspaceDraft,
   deleteWorkspaceDraftSection,
@@ -255,6 +264,37 @@ router.get(
   authorizeRoles(ROLES.OPD_DOCTOR, ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
   validate(idParamSchema, 'params'),
   getPrescriptionPdf
+);
+router.post(
+  '/prescriptions/manual-digital/draft',
+  authorizeRoles(ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN),
+  validate(manualDigitalDraftSchema),
+  postManualDigitalDraft
+);
+router.post(
+  '/prescriptions/manual-digital/approve-send',
+  authorizeRoles(ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN),
+  validate(approveSendManualRxSchema),
+  postApproveSendManualRx
+);
+router.post(
+  '/prescriptions/manual-digital/patient-copy',
+  authorizeRoles(ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN),
+  validate(issueManualPatientCopySchema),
+  postManualPatientCopyRx
+);
+router.post(
+  '/prescriptions/:id/respond-alternative',
+  authorizeRoles(ROLES.OPD_DOCTOR, ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  validate(respondAlternativeSchema),
+  postRespondAlternativeRx
+);
+router.get(
+  '/prescriptions/:id/history',
+  authorizeRoles(ROLES.OPD_DOCTOR, ROLES.RECEPTIONIST, ROLES.SYSTEM_ADMIN),
+  validate(idParamSchema, 'params'),
+  getPrescriptionHistory
 );
 
 // Dedicated OPD Ultrasound Examination Endpoints

@@ -29,6 +29,7 @@ import {
   GlassStatCard,
 } from '../../components/glass';
 import PrescriptionDispenseModal from '../../components/reception/PrescriptionDispenseModal';
+import ManualPrescriptionPreviewModal from '../../components/reception/ManualPrescriptionPreviewModal';
 import GlassDateFilterBar from '../../components/glass/GlassDateFilterBar';
 import { buildDateFilterQueryParams, getClinicTodayYmd } from '../../utils/dateFilter';
 import {
@@ -92,6 +93,55 @@ export default function ReceptionDashboardPage() {
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [activeDispenseRxId, setActiveDispenseRxId] = useState(null);
+  const [activeManualRxId, setActiveManualRxId] = useState(null);
+  const [catalogMedicines, setCatalogMedicines] = useState([]);
+  const [arrivalRxIds, setArrivalRxIds] = useState([]);
+
+  const handleArrivalsChange = useCallback(({ newArrivals = [] } = {}) => {
+    const ids = newArrivals
+      .filter((tr) => tr?.entityType === 'Prescription' && tr?.entityId)
+      .map((tr) => String(tr.entityId));
+    setArrivalRxIds(ids);
+  }, []);
+
+  const handleOpenPrescriptionById = (rxId, transferItem = null) => {
+    if (!rxId) return;
+    const matchFromDash = [
+      ...(metrics.activePrescriptions || []),
+      ...(metrics.prescriptionsAwaitingPayment || []),
+    ].find((r) => String(r._id) === String(rxId));
+
+    const isOptA =
+      transferItem?.metadata?.workflowOption === 'OPTION_A_MANUAL' ||
+      (matchFromDash && matchFromDash.prescriptionMethod === 'MANUAL_DIGITAL' && !matchFromDash.invoiceId);
+
+    if (isOptA && !matchFromDash?.invoiceId) {
+      setActiveManualRxId(rxId);
+      if (catalogMedicines.length === 0) {
+        receptionService
+          .getStockOverview({ limit: 500 })
+          .then((res) => setCatalogMedicines(res?.items || []))
+          .catch(() => {});
+      }
+      return;
+    }
+    setActiveDispenseRxId(rxId);
+  };
+
+  const openPrescriptionCard = (rx) => {
+    if (!rx?._id) return;
+    if (rx.prescriptionMethod === 'MANUAL_DIGITAL' && !rx.invoiceId) {
+      setActiveManualRxId(rx._id);
+      if (catalogMedicines.length === 0) {
+        receptionService
+          .getStockOverview({ limit: 500 })
+          .then((res) => setCatalogMedicines(res?.items || []))
+          .catch(() => {});
+      }
+      return;
+    }
+    setActiveDispenseRxId(rx._id);
+  };
 
   const loadDashboard = useCallback(async (activeFilter = dateFilter) => {
     setLoading(true);
@@ -120,7 +170,9 @@ export default function ReceptionDashboardPage() {
     socket.on('notification:new', refresh);
     socket.on('lab:request_created', refresh);
     socket.on('pharmacy:prescription_created', refresh);
+    socket.on('pharmacy:prescription_paid', refresh);
     socket.on('pharmacy:prescription_dispensed', refresh);
+    socket.on('pharmacy:prescription_oos', refresh);
     return () => {
       socket.off('queue:updated', refresh);
       socket.off('payment:confirmed', refresh);
@@ -128,7 +180,9 @@ export default function ReceptionDashboardPage() {
       socket.off('notification:new', refresh);
       socket.off('lab:request_created', refresh);
       socket.off('pharmacy:prescription_created', refresh);
+      socket.off('pharmacy:prescription_paid', refresh);
       socket.off('pharmacy:prescription_dispensed', refresh);
+      socket.off('pharmacy:prescription_oos', refresh);
     };
   }, [socketCtx?.socket, loadDashboard, dateFilter]);
 
@@ -401,7 +455,12 @@ export default function ReceptionDashboardPage() {
         ]}
       />
 
-      <NewPatientArrivalsSection department="RECEPTION" fallbackRoute="/reception/cashier" />
+      <NewPatientArrivalsSection
+        department="RECEPTION"
+        fallbackRoute="/reception/cashier"
+        onArrivalsChange={handleArrivalsChange}
+        onOpenPrescription={handleOpenPrescriptionById}
+      />
 
       {/* Admin-Controlled Reporting Date Filter */}
       <GlassDateFilterBar
@@ -483,13 +542,13 @@ export default function ReceptionDashboardPage() {
         </DashboardSection>
       )}
 
-      {/* Prominent Top Glowing NEW PRESCRIPTION Notifications */}
-      {pendingPrescriptions.length > 0 && (
+      {/* Prominent Top Glowing NEW PRESCRIPTION Notifications (excludes prescriptions already integrated into Incoming Requests above) */}
+      {pendingPrescriptions.filter((rx) => !arrivalRxIds.includes(String(rx._id))).length > 0 && (
         <DashboardSection
           title="Incoming OPD Prescriptions — Payment & Dispensing"
           subtitle="Click any prescription notification to review medicines, collect payment, and dispense with one click"
           icon={Pill}
-          badge={`${pendingPrescriptions.length} Active`}
+          badge={`${pendingPrescriptions.filter((rx) => !arrivalRxIds.includes(String(rx._id))).length} Active`}
           headerRight={
             <GlassButton size="sm" variant="secondary" onClick={() => navigate('/reception/dispensing')}>
               Open Dispensing Queue
@@ -497,19 +556,38 @@ export default function ReceptionDashboardPage() {
           }
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
-            {pendingPrescriptions.map((rx) => {
+            {pendingPrescriptions
+              .filter((rx) => !arrivalRxIds.includes(String(rx._id)))
+              .map((rx) => {
               const rxPaid = rx.invoiceId?.status === 'PAID' || rx.paymentStatus === 'PAID';
+              const isManualOptionA = rx.prescriptionMethod === 'MANUAL_DIGITAL' && !rx.invoiceId;
+              const statusLabel = rxPaid
+                ? 'READY TO DISPENSE'
+                : isManualOptionA
+                  ? `OPTION A · ${String(rx.workflowStatus || 'SENT_TO_RECEPTION').replace(/_/g, ' ')}`
+                  : 'NEW PRESCRIPTION';
+              const summaryText = (rx.items || []).length > 0
+                ? (rx.items || [])
+                    .map((it) => `${it.medicineName} × ${it.quantity}${it.unitPrice || it.medicineId?.sellingPrice ? ` (${Number(it.unitPrice ?? it.medicineId?.sellingPrice ?? 0).toFixed(0)} ${currency})` : ''}`)
+                    .join(' · ')
+                : Array.isArray(rx.selectedMedicines) && rx.selectedMedicines.length > 0
+                  ? rx.selectedMedicines
+                      .map((sm) => `${sm.medicineName} × ${sm.requestedQty || 1} (${Number(sm.sellingPriceAtCheck || 0).toFixed(0)} ${currency})`)
+                      .join(' · ')
+                  : rx.manualText
+                    ? rx.manualText.replace(/\s+/g, ' ').slice(0, 120)
+                    : 'Open to review doctor instructions';
               return (
                 <div
                   key={rx._id}
-                  onClick={() => setActiveDispenseRxId(rx._id)}
+                  onClick={() => openPrescriptionCard(rx)}
                   className={`rx-glow-banner ${rxPaid ? 'rx-glow-banner--paid' : ''}`.trim()}
                 >
                   <div style={{ flex: 1, minWidth: 'min(240px, 100%)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                       <span className={`rx-new-tag ${rxPaid ? 'rx-new-tag--paid' : ''}`.trim()}>
                         <Sparkles size={11} />
-                        {rxPaid ? 'READY TO DISPENSE' : 'NEW PRESCRIPTION'}
+                        {statusLabel}
                       </span>
                       <strong style={{ fontSize: '0.96rem' }}>
                         {rx.patientId?.fullName || 'Patient'} ({rx.patientId?.patientCode || '—'})
@@ -517,30 +595,34 @@ export default function ReceptionDashboardPage() {
                       <code>{rx.prescriptionNumber}</code>
                     </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                      Visit {rx.visitId?.visitNumber || '—'} · Dr. {rx.doctorId?.displayName || rx.doctorId?.username || 'OPD'} ·{' '}
+                      Visit {rx.visitId?.visitNumber || '—'} · Dr. {rx.doctorId?.displayName || rx.doctorId?.username || rx.prescribingDoctorName || 'OPD'} ·{' '}
                       {new Date(rx.issuedAt || rx.createdAt).toLocaleString()}
                     </div>
                     <div style={{ fontSize: '0.8rem', marginTop: '0.3rem' }}>
-                      {(rx.items || [])
-                        .map((it) => `${it.medicineName} × ${it.quantity}${it.unitPrice || it.medicineId?.sellingPrice ? ` (${Number(it.unitPrice ?? it.medicineId?.sellingPrice ?? 0).toFixed(0)} ${currency})` : ''}`)
-                        .join(' · ')}
+                      {summaryText}
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                     <span className="tabular-nums" style={{ fontWeight: 900, fontSize: '0.98rem', color: rxPaid ? 'var(--status-success)' : 'var(--status-warning)' }}>
-                      {Number(rx.totalAmount || 0).toFixed(2)} {currency}
+                      {isManualOptionA && Number(rx.totalAmount || 0) === 0
+                        ? 'POS Checkout'
+                        : `${Number(rx.totalAmount || 0).toFixed(2)} ${currency}`}
                     </span>
                     <GlassButton
                       type="button"
                       size="sm"
                       className={rxPaid ? 'rx-dispense-cta' : ''}
-                      leftIcon={rxPaid ? <Pill size={14} /> : <CreditCard size={14} />}
+                      leftIcon={rxPaid ? <Pill size={14} /> : isManualOptionA ? <ShoppingBag size={14} /> : <CreditCard size={14} />}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setActiveDispenseRxId(rx._id);
+                        openPrescriptionCard(rx);
                       }}
                     >
-                      {rxPaid ? 'Dispense Medicines' : 'Review, Pay & Dispense'}
+                      {rxPaid
+                        ? 'Dispense Medicines'
+                        : isManualOptionA
+                          ? 'Review & Open Pharmacy POS'
+                          : 'Review, Pay & Dispense'}
                     </GlassButton>
                   </div>
                 </div>
@@ -862,6 +944,20 @@ export default function ReceptionDashboardPage() {
           </div>
         )}
       </GlassModal>
+
+      {/* Transparent Glassmorphism Option A Manual Prescription Review & Open Pharmacy POS Popup */}
+      <ManualPrescriptionPreviewModal
+        isOpen={Boolean(activeManualRxId)}
+        prescriptionId={activeManualRxId}
+        catalogMedicines={catalogMedicines}
+        onClose={() => setActiveManualRxId(null)}
+        onInvoiceReady={(rxId) => {
+          setActiveManualRxId(null);
+          setActiveDispenseRxId(rxId);
+          loadDashboard(dateFilter);
+        }}
+        onRefresh={() => loadDashboard(dateFilter)}
+      />
 
       {/* Transparent Glassmorphism One-Click Payment & Dispensing Popup */}
       <PrescriptionDispenseModal
